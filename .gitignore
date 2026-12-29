@@ -1,0 +1,40 @@
+# Node / Frontend
+node_modules/
+dist/
+.vite/
+coverage/
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/
+*.rs.bk
+
+# Secrets & local configs (never commit user API keys)
+.env
+.env.*
+!.env.example
+*.secret.json
+local_config.json
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Build & release artifacts
+release/
+*.msi
+*.exe
+*.zip
+
+# Raw game captures (large, local only)
+_collab/reference/raw/
+
+# Perf bench build output
+_collab/reference/perf-bench/target/
+
+# ReShade sample build output
+_collab/reference/reshade-sample/build/

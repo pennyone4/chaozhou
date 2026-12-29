@@ -1,0 +1,115 @@
+/* 共用样式：提词条 + 示意场景。单位 = 1080p 下的像素，整体按画面大小等比缩放。 */
+:root{
+  --f-ui:"Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+  --f-key:"Bahnschrift","Microsoft YaHei UI",sans-serif;
+  --gold:#F0CE86; --amber:#F0A263;
+  --ease:cubic-bezier(.22,.8,.24,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+
+/* ---------- 中英文垂直对齐 ----------
+   Bahnschrift 的大写与数字天生比行框中线高 0.065em，按基线对齐时会比汉字高出约 2.6px。
+   做法：同一行全部 align-items:center，字母数字用 .l 下移 0.065em，汉字用 .c 不动。
+   这组数在 1、1.25、1.5、2 倍屏上逐一量过墨迹中心，中英文相差不超过半个像素；改字号不用重调。 */
+.l,.c{position:relative;display:inline-block;text-decoration:none;font-style:normal;line-height:1}
+.l{font-family:var(--f-key);font-weight:600;top:.065em}
+.c{font-family:var(--f-ui);top:0}
+.tag{flex:none;display:inline-grid;place-items:center;width:22px;height:22px;border-radius:3px;background:rgba(244,246,249,.95);color:#4A4F58;font:600 15px/1 var(--f-key);text-shadow:none;box-shadow:0 1px 2px rgba(0,0,0,.35);padding-top:.13em}
+
+/* ---------- 动作写法（提词条、编辑器、导入共用） ---------- */
+.k{flex:none;display:inline-flex;align-items:center;font-size:24px;color:#fff;white-space:nowrap}
+.k .l{font-size:1em}
+.k .c{font-size:.7em;font-weight:600}
+.k .c+.l{margin-left:.06em}
+.k .x{font-size:.7em;margin-left:.1em;opacity:.85}
+.k.auto .c{font-size:.66em;font-weight:400;color:rgba(255,255,255,.78)}
+.k.r{color:var(--gold)}
+.k.opt{opacity:.72}
+.k.opt::before{content:"(";font:400 .92em/1 var(--f-key);margin-right:.06em}.k.opt::after{content:")";font:400 .92em/1 var(--f-key);margin-left:.06em}
+.k.gap{width:3px;height:3px;border-radius:50%;background:currentColor;opacity:.42;margin:0 .06em}
+
+.av{position:relative;flex:none;width:40px;height:40px;display:block}
+.av img.f{width:100%;height:100%;object-fit:contain;object-position:50% 100%;display:block}
+.av img.e{position:absolute;right:-6px;bottom:-2px;width:17px;height:17px;padding:1px;border-radius:50%;background:rgba(10,12,18,.9)}
+
+/* ---------- 提词条 ---------- */
+.strip{position:absolute;left:0;top:0;transform-origin:0 0;font-family:var(--f-ui);color:#fff;z-index:20;transition:opacity .22s}
+.strip.off{opacity:0}
+/* 底衬：没有边框和圆角的深色渐隐带。不用毛玻璃，透明窗口里的网页模糊不到游戏画面 */
+.strip::before{content:"";position:absolute;inset:-12px calc(var(--gap,0px) - 104px) calc(var(--vgap,0px) - 12px) -108px;transition:right .24s var(--ease),bottom .24s var(--ease);pointer-events:none;background:rgb(6,8,14);opacity:var(--scrim,.6);
+  -webkit-mask:linear-gradient(90deg,transparent,#000 84px,#000 calc(100% - 92px),transparent),linear-gradient(transparent,#000 14px,#000 calc(100% - 14px),transparent);
+  -webkit-mask-composite:source-in;mask-composite:intersect}
+.strip.bare::before{display:none}
+.lines{position:relative;width:100%;height:100%;transition:opacity .16s}
+.strip.has-msg .lines{opacity:0}
+.ln{position:absolute;left:0;top:0;width:100%;height:44px;transform-origin:0 22px;transition:transform .24s var(--ease),opacity .2s linear;text-shadow:0 0 3px rgba(0,0,0,.7),0 1px 2px rgba(0,0,0,.75);white-space:nowrap}
+.rw{display:flex;align-items:center;height:44px;gap:15px}
+.rw+.rw{height:38px;margin-top:-3px;padding-left:78px}
+.ln .grp{position:absolute;right:100%;top:0;height:44px;display:flex;align-items:center;margin-right:12px;font-size:12px;opacity:.66}
+.ln.nx .grp{font-size:16px;margin-right:46px}
+/* 在场的没有号码，等着上的才有，和游戏队伍栏一致 */
+.ln>.tag{position:absolute;right:100%;top:9.5px;margin-right:10px;width:25px;height:25px;font-size:18px;transition:opacity .16s}
+.ln.cur>.tag,.ln.past>.tag{opacity:0}
+.who{flex:none;display:flex;align-items:center;width:63px;height:44px}
+.who b{font-weight:600;font-size:16px;margin-left:10px;color:rgba(255,255,255,.88)}
+.strip.wide-nick .who{width:auto;min-width:63px}
+.strip.wide-nick .who b{white-space:nowrap}
+.tail{flex:none;margin-left:3px;padding-left:18px;height:20px;border-left:1px solid rgba(255,255,255,.3);display:flex;align-items:center;gap:10px}
+.cond{display:flex;align-items:center;font-size:15.5px;color:rgba(255,255,255,.78)}
+.cond.full{color:var(--amber);font-weight:600}
+.ln:not(.cur) .tail,.ln:not(.cur) .rw+.rw,.ln:not(.cur) .nt{display:none}
+.more{display:none;font:600 20px/1 var(--f-key);opacity:.7}
+.ln:not(.cur) .more{display:block}
+.nt{position:absolute;left:78px;height:24px;font-size:14px;line-height:24px;color:rgba(255,255,255,.74)}
+.tight .rw{gap:10px}.tight .k{font-size:20px}
+.msg{position:absolute;left:0;top:0;height:44px;width:var(--cw,100%);display:flex;align-items:center;justify-content:center;gap:12px;font-size:17px;font-weight:600;opacity:0;transition:opacity .16s;text-shadow:0 0 3px rgba(0,0,0,.7),0 1px 2px rgba(0,0,0,.75);white-space:nowrap}
+.msg small{font-size:14px;font-weight:400;color:rgba(255,255,255,.76)}
+.strip.has-msg .msg{opacity:1}
+.strip.has-msg::before{right:calc(100% - var(--cw,100%) - 104px)}
+.strip .frame{display:none}
+.strip.edit{cursor:move}
+.strip.edit .frame{display:block;position:absolute;inset:-12px calc(var(--gap,0px) - 20px) calc(var(--vgap,0px) - 12px) -20px;pointer-events:none;
+  background:linear-gradient(#fff,#fff) 0 0/16px 1px,linear-gradient(#fff,#fff) 0 0/1px 16px,linear-gradient(#fff,#fff) 100% 0/16px 1px,linear-gradient(#fff,#fff) 100% 0/1px 16px,
+  linear-gradient(#fff,#fff) 0 100%/16px 1px,linear-gradient(#fff,#fff) 0 100%/1px 16px,linear-gradient(#fff,#fff) 100% 100%/16px 1px,linear-gradient(#fff,#fff) 100% 100%/1px 16px;background-repeat:no-repeat}
+
+/* ---------- 场景 ---------- */
+.stage{position:absolute;left:0;top:0;overflow:hidden;transform-origin:0 0;user-select:none}
+.stage.plan{background:linear-gradient(#565C63,#747A80 40%,#7F8488 60%,#54585C 61%,#36393D)}
+.plan .scenery{position:absolute;inset:0;width:100%;height:100%}
+.stage .hud{position:absolute;inset:0;pointer-events:none;transition:opacity .22s}
+.stage .hud>img,.stage .hud>svg{position:absolute;display:block}
+.ro{position:absolute;width:80px;height:92px}
+.ro .p{position:absolute;left:2px;bottom:4px;width:76px;height:76px;object-fit:contain;object-position:50% 100%}
+.ro .hp{position:absolute;left:0;right:0;bottom:0;height:4px;background:#F1F0EA;box-shadow:0 0 0 1px rgba(20,20,24,.35)}
+.ro .tag{position:absolute;left:-20px;top:10px;font-size:16px}
+.ro .con{position:absolute;right:-9px;bottom:14px;width:17px;height:17px;border-radius:50%;background:rgba(12,10,12,.85);padding:2px}
+.ro.on .tag,.ro.on .con{display:none}
+.plan .ro:not(.on) .p{opacity:.72}
+.zone{position:absolute;display:none;border:1px solid rgba(255,255,255,.26);font:calc(13px*var(--inv,1))/1 var(--f-ui);color:rgba(255,255,255,.8);z-index:15}
+.zone span{position:absolute;left:0;bottom:100%;padding:0 0 6px;white-space:nowrap;text-shadow:0 1px 2px #000}
+.zone.zi span{left:100%;bottom:0;padding:0 0 2px 10px}
+.zone.zt span{bottom:auto;top:100%;padding:6px 0 0}
+.stage.edit .zone{display:block}
+.zone.hit{border-color:var(--amber);background:rgba(240,162,99,.16);color:#FFD2A8}
+.guide{position:absolute;top:0;bottom:0;width:1px;background:rgba(255,255,255,.5);display:none;z-index:14}
+.stage.edit .guide.on{display:block}
+/* 默认位置框：没吸住是虚线，吸住变实线、不挡鼠标 */
+.home{position:absolute;left:0;top:0;display:none;box-sizing:border-box;border:1px dashed rgba(255,255,255,.55);z-index:16;cursor:pointer;color:rgba(255,255,255,.8);font:calc(13px*var(--inv,1))/1 var(--f-ui)}
+.home span{position:absolute;left:0;top:100%;padding:7px 0 0;white-space:nowrap;text-shadow:0 0 3px #000,0 1px 2px #000}
+.stage.edit .home{display:block}
+.home:hover{border-color:#fff;background:rgba(255,255,255,.06);color:#fff}
+.home.on{border:1px solid rgba(255,255,255,.9);background:none;pointer-events:none}
+.home.on span{display:none}
+@media (prefers-reduced-motion:reduce){.strip,.strip *,.strip::before{transition:none!important}}
+
+
+.solo{display:grid;row-gap:0;text-shadow:0 0 3px rgba(0,0,0,.7),0 1px 2px rgba(0,0,0,.75)}
+.solo .sr{position:relative;display:flex;align-items:flex-start}
+.solo .sr>.who{height:var(--rh);width:78px;min-width:78px}
+.solo .sr>.grp{position:absolute;right:100%;top:0;height:var(--rh);display:flex;align-items:center;margin-right:12px;font-size:13px;opacity:.72;white-space:nowrap}
+.solo .ac{display:flex;flex-wrap:wrap;align-items:center;column-gap:calc(var(--fs)*.6);max-width:382px}
+.solo .ac>*{height:var(--rh)}.solo .k{font-size:var(--fs)}
+.solo .k.gap{height:3px}
+.solo .nt{position:static;width:100%;height:20px;line-height:18px;font-size:13px}
+.solo .sr+.sr{margin-top:6px}
+.solo .sr.lp{margin-top:10px}

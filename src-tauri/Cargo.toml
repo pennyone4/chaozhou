@@ -1,0 +1,71 @@
+[package]
+name = "chaozhou"
+version = "1.0.0"
+description = "潮轴：鸣潮输出轴提词条"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+rqrr = { version = "=0.10.1", default-features = false }
+windows = { version = "0.62", features = [
+  "Foundation",
+  "Globalization",
+  "Graphics_Imaging",
+  "Media_Ocr",
+  "Security_Cryptography",
+  "Storage_Streams",
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_Graphics_Gdi",
+  "Win32_Networking_WinHttp",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_DataExchange",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Ole",
+  "Win32_System_Performance",
+  "Win32_System_Registry",
+  "Win32_System_TaskScheduler",
+  "Win32_System_Threading",
+  "Win32_System_Variant",
+  "Win32_System_WinRT",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+# 只给单测解码参考样本用，程序本身不解码图片
+[dev-dependencies]
+png = "0.18"
+
+[features]
+# 正式构建必须带上：让程序读打包进去的界面文件，而不是开发服务器
+custom-protocol = ["tauri/custom-protocol"]
+default = ["custom-protocol"]
+# 只进试玩版：存队伍栏样本和认队日志（tools/build.ps1 -Sample）
+sample = []
+
+# 认头像是纯计算，按速度编译；调试版也要，不然冒烟里认一次要好几秒
+[profile.dev.package.chaozhou]
+opt-level = 3
+
+[profile.release.package.chaozhou]
+opt-level = 3
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = "s"
+strip = true
+panic = "abort"

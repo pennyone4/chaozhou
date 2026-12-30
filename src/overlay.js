@@ -3,6 +3,7 @@
    样子以 _collab/golden/m0-ui-v3/overlay.html 为准 */
 const boot = await invoke("load"), wait = ms => new Promise(r => setTimeout(r, ms));
 let axes = syncBuiltinAxes(readAxes(boot.doc.axes), boot.doc.builtinVer).axes, curId = boot.doc.cur, view = normView(boot.doc.view), env = boot.env;
+normalizeDefs(axes);
 let auto = {team:true, follow:true, ...boot.doc.auto}, fieldSlot = boot.field ?? null;
 const pick = () => axes.find(a => a.id === curId) || axes[0];
 let seen = boot.team, was = null, team = null;          /* seen = 游戏里认到的，按号位排，没认出的是 null；was = 上一次认全的；team = 现在按哪三个人算 */
@@ -150,13 +151,13 @@ function noAxis(){
   hinting = true;
   fading = setTimeout(() => { lost = true; show(); }, 5000);
 }
-function start(){
-  calm(); strip.unsay();
+function start(msg){
+  calm(); strip.unsay(); show();
   const a = pick();
   if (mismatch(a) && !env.editing) return noAxis();
   strip.set({axis:a, n:0, order:order(a), refresh:1}, true);
   strip.begin(canFollow(a) ? charOfSlot(a, fieldSlot) : null);
-  strip.say(title(a), 1500);
+  strip.say(msg || title(a), 1500);
 }
 function show(){ stage.classList.toggle("gone", !env.shown); stage.classList.toggle("edit", env.editing); strip.el.classList.toggle("edit", env.editing); strip.el.classList.toggle("off", lost && !env.editing); }
 /* 认到的队伍变了：换成这队的轴。正在用的本来就是这队的，只更新号位 */
@@ -188,15 +189,48 @@ async function change(now){
 const ears = [listen("env", e => change(e.payload)), listen("act", e => {
   const a = e.payload;
   if (a === "edit") return invoke("edit", {on:!env.editing});
+  if (a === "cycle"){
+    if (env.editing) return;
+    const refTeam = auto.team ? (seen ? team : pick()?.team) : pick()?.team;
+    if (!refTeam) return;
+    const {list, next, nextIndex} = nextSquadAxis(axes, refTeam, curId);
+    if (!list.length) return;
+    if (list.length === 1){
+      if (pick()?.id === list[0].id && !hinting && !lost && !mismatch(pick())) return strip.say("当前配队仅有一套轴", 1200);
+      curId = list[0].id; manual = null;
+      invoke("put", {key:"pick", value:null});
+      invoke("put", {key:"cur", value:curId});
+      return start();
+    }
+    curId = next.id; manual = null;
+    invoke("put", {key:"pick", value:null});
+    invoke("put", {key:"cur", value:curId});
+    return start(`${title(next)}<small>${nextIndex + 1}/${list.length}</small>`);
+  }
   if (isSolo(pick()) || (!env.editing && (hinting || mismatch(pick())))) return;
   const n = strip.o.n + (a === "next" ? 1 : -1); if (segAt(strip.o.axis, n)){ strip.unsay(); strip.flip(n); }
 }), listen("put", e => {
   const {from, key, value} = e.payload; if (from === "overlay") return;
   if (key === "view"){ view = normView(value); if (scene.o.hud !== view.hud) scene.set({hud:view.hud}); strip.set({lines:view.lines, size:view.size, scrim:view.scrim, note:view.note}, true); }
   else if (key === "auto"){ auto = {team:true, follow:true, ...value}; if (!auto.team || !auto.follow) fieldSlot = null; if (!auto.team){ const wasHint = hinting; seen = team = was = manual = null; calm(); if (env.live && (wasHint || strip.o.axis !== pick())) start(); } }
-  else if (key === "pick"){ manual = value; if (chosen(pick()) && (hinting || strip.o.axis !== pick())) start(); }
-  else if (key === "cur"){ if (value !== curId){ curId = value; calm(); if (env.live) start(); } }
-  else if (key === "axes"){ axes = readAxes(value); const a = pick(); if (a){ if (env.live && !env.editing && mismatch(a)){ if (!hinting) noAxis(); return; } if (hinting) calm(); strip.set({axis:a, n:segAt(a, strip.o.n) ? strip.o.n : 0, order:order(a), refresh:1}, true); if (strip.o.n === 0) strip.begin(canFollow(a) ? charOfSlot(a, fieldSlot) : null); } }
+  else if (key === "pick"){ manual = value; if (chosen(pick()) && (hinting || lost || strip.o.axis !== pick())) start(); }
+  else if (key === "cur"){ if (value !== curId){ curId = value; if (seen) team = guessTeam(axes, seen, was, curId); calm(); show(); if (env.live) start(); } }
+  else if (key === "axes"){
+    axes = readAxes(value); normalizeDefs(axes);
+    if (seen) team = guessTeam(axes, seen, was, curId);
+    if (!axes.some(x => x.id === curId)){
+      const fb = (auto.team && team && axisFor(axes, team, null)) || axes[0];
+      if (fb) curId = fb.id;
+    }
+    const a = pick();
+    if (a){
+      if (env.live && !env.editing && mismatch(a)){ if (!hinting) noAxis(); return; }
+      const wasBlocked = hinting || lost, swapped = strip.o.axis?.id !== a.id;
+      if (wasBlocked){ calm(); show(); }
+      strip.set({axis:a, n:!swapped && segAt(a, strip.o.n) ? strip.o.n : 0, order:order(a), refresh:1}, true);
+      if (swapped || wasBlocked || strip.o.n === 0) strip.begin(canFollow(a) ? charOfSlot(a, fieldSlot) : null);
+    }
+  }
 }), listen("team", e => { if (JSON.stringify(e.payload) !== JSON.stringify(seen)){ fieldSlot = null; manual = null; } seen = e.payload; follow(); }), listen("field", e => {
   const {slot, moved, dt} = e.payload || {};
   fieldSlot = slot ?? null;
@@ -218,4 +252,4 @@ addEventListener("wheel", e => { if (!env.editing) return; e.preventDefault(); v
 addEventListener("keydown", e => { if (/^F\d+$/.test(e.key) || e.ctrlKey || e.altKey) e.preventDefault(); if (env.editing && (e.key === "Enter" || e.key === "Escape")) invoke("edit", {on:false}); });
 addEventListener("contextmenu", e => e.preventDefault());
 
-await Promise.all(ears); const loaded = await invoke("load"); fieldSlot = loaded.field ?? null; if (JSON.stringify(loaded.team) !== JSON.stringify(seen)){ seen = loaded.team; follow(); } const now = loaded.env; env = {...now, live:false}; change(now);
+await Promise.all(ears); const loaded = await invoke("load"); fieldSlot = loaded.field ?? null; if (seen || loaded.team){ seen = loaded.team; follow(); } /* 认队可能早于这个网页打开：队伍没变也要换成这队的轴 */ const now = loaded.env; env = {...now, live:false}; change(now);

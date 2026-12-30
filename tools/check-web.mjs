@@ -35,7 +35,7 @@ const cardNoNs = (read("card-code.js") + "\n" + read("card.js")).replace(/http:\
 if (/https?:\/\//.test(cardNoNs)) fail("card-code.js 或 card.js 里有命名空间以外的网址");
 /* 认队换轴：按队挑轴的规则 */
 vm.runInThisContext(read("axes.js"));
-const {AXES, axisFor, guessTeam, orderFor, findChar, parseText} = globalThis, seen = ["suisui", "xin", "rover"], pickId = (team, cur) => axisFor(AXES, team, cur)?.id ?? null;
+const {AXES, axisFor, guessTeam, orderFor, findChar, parseText, Follow, Tracker, squadAxes, normalizeDefs, setDefaultAxis, nextSquadAxis} = globalThis, seen = ["suisui", "xin", "rover"], pickId = (team, cur) => axisFor(AXES, team, cur)?.id ?? null;
 /* 新角色不和已有同名开头撞车：露希尔≠露西、安娜≠安可，繁体露希爾也认得 */
 const newParsed = parseText("露希尔E>安娜A>露希爾R>安可Q>露西E");
 for (const [name, got, want] of [
@@ -47,6 +47,40 @@ const withAlt = [...AXES, {...AXES[4], id:"b_xin_leisui_alt", def:false}];
 for (const [name, got, want] of [["认到队伍给第一条", pickId(seen, "b_aimisi_anna"), "b_xin_leisui"], ["正在用这队的轴就不换", axisFor(withAlt, seen, "b_xin_leisui_alt")?.id ?? null, "b_xin_leisui_alt"], ["没有这队的轴", pickId(["jinran", "xin", "rover"], "b_aimisi_anna"), null],
   ["默认轴优先", axisFor(withAlt.map(a => ({...a, def:a.id === "b_xin_leisui_alt"})), seen, "b_aimisi_anna").id, "b_xin_leisui_alt"], ["都没标默认给第一条", axisFor(withAlt.map(a => ({...a, def:false})), seen, "b_aimisi_anna").id, "b_xin_leisui"], ["号位按认到的顺序", orderFor(AXES.find(a => a.id === "b_xin_leisui"), seen).join(), "suisui,xin,rover_lei"], ["别的队号位不动", orderFor(AXES[0], seen).join(), AXES[0].team.join()]])
   if (got !== want) fail(`${name}：得到 ${got}，应为 ${want}`);
+/* B-046/B-047：空动作段不触发 NaN 锁死；同队多套轴默认唯一化、设为默认与循环轮切顺序 */
+{
+  const kxqEmpty = {id:"u_kxq", name:"自建卡夏千", team:["katixiya", "xiakong", "qianxiao"], def:false, open:[{c:"xiakong", a:[], x:"", n:""}, {c:"qianxiao", a:["E"], x:"", n:""}], loop:[{c:"katixiya", a:["A"], x:"", n:""}]};
+  const f = new Follow(kxqEmpty, 0); f.begin(); f.here("xiakong");
+  f.see("katixiya", 0);
+  const fAfter = f.see("qianxiao", 1.0);
+  const tr = new Tracker(kxqEmpty, 0);
+  tr.see("katixiya", 0);
+  const trAfter = tr.see("qianxiao", 1.0);
+  const list = [
+    {id:"k1", team:["xiakong", "qianxiao", "katixiya"], def:true},
+    {id:"k2", team:["katixiya", "xiakong", "qianxiao"], def:true},
+    {id:"k3", team:["qianxiao", "katixiya", "xiakong"], def:false},
+    {id:"s1", team:["katixiya"], def:false},
+    {id:"s2", team:["katixiya"], def:false},
+  ];
+  const fixed = normalizeDefs(list), afterNorm = list.map(x => +!!x.def).join("");
+  const setOk = setDefaultAxis(list, "k3");
+  const cyc1 = nextSquadAxis(list, ["katixiya", "xiakong", "qianxiao"], "k3");
+  const cyc2 = nextSquadAxis(list, ["katixiya", "xiakong", "qianxiao"], cyc1.next.id);
+  const cyc3 = nextSquadAxis(list, ["katixiya", "xiakong", "qianxiao"], cyc2.next.id);
+  const soloCyc = nextSquadAxis(list, ["katixiya"], "s1");
+  const oneOnly = nextSquadAxis(AXES, ["xiakong", "qianxiao", "katixiya"], "b_katixiya_xiaqian");
+  for (const [name, got, want] of [
+    ["B-046 Follow 空动作段 dt=0 不锁死", `${f.st.size > 0}:${fAfter}`, "true:1"],
+    ["B-046 Tracker 空动作段 dt=0 不锁死", `${tr.st.size > 0}:${trAfter}`, "true:1"],
+    ["normalizeDefs 去重双默认并补齐无默认", `${fixed}:${afterNorm}`, "true:10010"],
+    ["setDefaultAxis 唯一切换默认并置顶", `${setOk}:${squadAxes(list, ["katixiya", "xiakong", "qianxiao"]).map(x => x.id).join()}`, "true:k3,k1,k2"],
+    ["axisFor 换队切回优先新默认轴", axisFor(list, ["katixiya", "xiakong", "qianxiao"], "s1")?.id, "k3"],
+    ["nextSquadAxis 三套轴循环轮切", `${cyc1.next.id}->${cyc2.next.id}->${cyc3.next.id}`, "k1->k2->k3"],
+    ["nextSquadAxis 单人队多套轴也可轮切", soloCyc.next?.id, "s2"],
+    ["nextSquadAxis 同队仅 1 套轴不切", `${oneOnly.list.length}:${oneOnly.next}`, "1:null"],
+  ]) if (got !== want) fail(`${name}：得到 ${got}，应为 ${want}`);
+}
 /* 有人没认出：两个人里猜 */
 const two = [null, "xin", "suisui"], twoAmb = [null, "rover", "suisui"], guess = (axes, seen, was, cur) => guessTeam(axes, seen, was, cur)?.join() ?? null, other = {...AXES.find(a => a.id === "b_xin_leisui"), id:"zz", team:["chun", "rover_an", "suisui"]};
 for (const [name, got, want] of [["含这两人的只有一队，补上第三个", guess(AXES, two, null, "b_aimisi_anna"), "rover,xin,suisui"], ["刚才认全的就是那队，不算", guess(AXES, two, ["suisui", "xin", "rover"], "b_xin_leisui"), null],
@@ -57,8 +91,15 @@ for (const [name, got, want] of [["含这两人的只有一队，补上第三个
 vm.runInThisContext(read("core.js") + "\nObject.assign(globalThis, {CAP, ROW2, STEP, ROOM, STRIP_LEFT_OUT, dockAt, placeStrip, editable, steps, zoneList});");
 const {CAP, ROW2, STEP, STRIP_LEFT_OUT, dockAt, placeStrip, editable, segCount, segAt, steps, zoneList} = globalThis, stage16x9 = {W:1920, H:1080, off:0};
 const bridgeCtx = vm.createContext({window:{__TAURI__:{core:{}, event:{}}}});
-vm.runInContext(read("bridge.js") + "\nglobalThis.__bridge = {VIEW, normHud, normView};", bridgeCtx);
-const {VIEW: bridgeView, normHud, normView} = bridgeCtx.__bridge;
+vm.runInContext(read("bridge.js") + "\nglobalThis.__bridge = {VIEW, BINDS, normHud, normView, normBinds};", bridgeCtx);
+const {VIEW: bridgeView, BINDS: bridgeBinds, normHud, normView, normBinds} = bridgeCtx.__bridge;
+const legBinds = normBinds({show:"End", next:"F9", prev:"Ctrl+F9", edit:"F10"});
+const clashBinds = normBinds({show:"Delete", next:"F9", prev:"Ctrl+F9", edit:"F10"});
+for (const [name, got, want] of [
+  ["BINDS 默认切同队轴为 Delete", bridgeBinds.cycle, "Delete"],
+  ["normBinds 老存档自动补 cycle=Delete", legBinds.cycle, "Delete"],
+  ["normBinds 老存档已占 Delete 时 cycle 自动避让", `${clashBinds.show}|${clashBinds.cycle}`, "Delete|End"],
+]) if (got !== want) fail(`${name}：得到 ${got}，应为 ${want}`);
 const pickZones = hud => Object.fromEntries(zoneList(1920, 1080, 0, normHud(hud)).map(([n, x, y, w, h]) => [n, [x, y, w, h].join()]));
 const zKey = pickZones("key"), zPad = pickZones("pad"), zEmpty = pickZones(""), zBad = pickZones("gamepad");
 const sameOther5 = ["小地图与挑战进度", "Boss 血条", "计时器", "状态图标", "能量条与血条"].every(n => zKey[n] === zPad[n]);

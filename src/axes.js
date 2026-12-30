@@ -637,7 +637,7 @@ class Tracker {
     for (const [k, s] of this.st){
       const [p, off] = k.split(",").map(Number), g = segAt(ax, p); if (!g) continue;
       const stay = s.t + (off || dt === null ? 0 : dt), need = hits(g) * COST.perHit;
-      const early = dt === null ? 0 : COST.early * Math.max(0, 1 - stay / need), base = s.v + (off ? COST.back : 0);
+      const early = dt === null || need <= 0 ? 0 : COST.early * Math.max(0, 1 - stay / need), base = s.v + (off ? COST.back : 0);
       if (off && g.c === c) put(p, 0, base, stay);
       for (let j = 1; j <= 3; j++) if (segAt(ax, p + j)?.c === c) put(p + j, 0, base + early + (j - 1) * COST.skip, 0);
       if (g.c !== c) put(p, 1, s.v + COST.away, stay);
@@ -674,7 +674,7 @@ class Follow extends Tracker {
       /* 以下和 Tracker.see 一字不差 */
       const [p, off] = k.split(",").map(Number), g = segAt(ax, p); if (!g) continue;
       const stay = s.t + (off || dt === null ? 0 : dt), need = hits(g) * COST.perHit;
-      const early = dt === null ? 0 : COST.early * Math.max(0, 1 - stay / need), base = s.v + (off ? COST.back : 0);
+      const early = dt === null || need <= 0 ? 0 : COST.early * Math.max(0, 1 - stay / need), base = s.v + (off ? COST.back : 0);
       if (off && g.c === c) put(p, 0, base, stay);
       for (let j = 1; j <= 3; j++) if (segAt(ax, p + j)?.c === c) put(p + j, 0, base + early + (j - 1) * COST.skip, 0);
       if (g.c !== c) put(p, 1, s.v + COST.away, stay);
@@ -689,6 +689,56 @@ class Follow extends Tracker {
 /* ---------- 认队换轴 ----------
    游戏里认出来的漂泊者分不出属性，记作 rover，配得上任何属性的漂泊者 */
 const person = c => c.startsWith("rover") ? "rover" : c, squad = t => t.map(person).sort().join();
+/* 同队轴列表：默认轴固定排第 1 位，其余保持轴库顺序 */
+function squadAxes(axes, team){
+  if (!Array.isArray(axes) || !Array.isArray(team) || !team.length) return [];
+  const k = squad(team), fit = axes.filter(a => squad(a.team) === k), out = [];
+  for (const a of fit) a.def ? out.unshift(a) : out.push(a);
+  return out;
+}
+/* 保证每支队伍恰好只有 1 条默认轴：多条默认只保留第一条，全无默认则将第一条设为默认 */
+function normalizeDefs(axes){
+  if (!Array.isArray(axes)) return false;
+  let changed = false;
+  const groups = new Map();
+  for (const a of axes){
+    const k = squad(a.team);
+    let g = groups.get(k);
+    if (!g) groups.set(k, g = []);
+    g.push(a);
+  }
+  for (const list of groups.values()){
+    const firstDef = list.find(a => a.def) || list[0];
+    for (const a of list){
+      const want = a === firstDef;
+      if (!!a.def !== want){ a.def = want; changed = true; }
+    }
+  }
+  return changed;
+}
+/* 将指定轴设为该队唯一默认轴 */
+function setDefaultAxis(axes, id){
+  if (!Array.isArray(axes)) return false;
+  const target = axes.find(a => a.id === id);
+  if (!target) return false;
+  const k = squad(target.team);
+  let changed = false;
+  for (const a of axes){
+    if (squad(a.team) !== k) continue;
+    const want = a.id === id;
+    if (!!a.def !== want){ a.def = want; changed = true; }
+  }
+  return changed;
+}
+/* 轮切同队下一套轴（循环顺序与工作台左栏一致：默认轴为第 1 套） */
+function nextSquadAxis(axes, team, curId){
+  const list = squadAxes(axes, team);
+  if (!list.length) return {list, index:-1, next:null, nextIndex:-1};
+  const index = list.findIndex(a => a.id === curId);
+  if (list.length === 1) return {list, index, next:null, nextIndex:-1};
+  const nextIndex = index >= 0 ? (index + 1) % list.length : 0;
+  return {list, index, next:list[nextIndex], nextIndex};
+}
 /* 认到的这一队该用哪条轴：不看顺序；正在用的就是这队的则不换，否则先给默认的，再给第一条；没有返回 null */
 function axisFor(axes, team, cur){ const k = squad(team), fit = axes.filter(a => squad(a.team) === k); return fit.find(a => a.id === cur) || fit.find(a => a.def) || fit[0] || null; }
 /* 有人没认出（空位是 null）时猜是哪一队，猜不出返回 null。只认出两个人才猜：正在用的轴含这两人就当是它；
@@ -704,4 +754,4 @@ const orderFor = (ax, team) => team && squad(team) === squad(ax.team) ? team.map
 
 /* 旧规则，留着对比 */
 function nearest(ax, n, c){ for (let i = n + 1; i <= n + segCount(ax); i++) if (segAt(ax, i)?.c === c) return i; return -1; }
-if (typeof globalThis !== "undefined") Object.assign(globalThis, {ELS, CH, AXES, BUILTIN_VER, findChar, nameAsk, hasLongNick, ocrRows, cleanOcrText, pickOcrText, parseText, segCount, segAt, rowOf, hits, Tracker, Follow, nearest, axisFor, guessTeam, orderFor, syncBuiltinAxes, isIntroTrigger, nextSegOf, prevSegsOf, segIntroWarn, linkSwitchChange, linkIntroChange});
+if (typeof globalThis !== "undefined") Object.assign(globalThis, {ELS, CH, AXES, BUILTIN_VER, findChar, nameAsk, hasLongNick, ocrRows, cleanOcrText, pickOcrText, parseText, segCount, segAt, rowOf, hits, Tracker, Follow, nearest, squad, squadAxes, normalizeDefs, setDefaultAxis, nextSquadAxis, axisFor, guessTeam, orderFor, syncBuiltinAxes, isIntroTrigger, nextSegOf, prevSegsOf, segIntroWarn, linkSwitchChange, linkIntroChange});

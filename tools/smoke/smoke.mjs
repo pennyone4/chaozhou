@@ -194,10 +194,22 @@ try {
   await w.click("[data-v=vOv]"); const bind = async (...k) => { await w.click("[data-b=next]"); await w.key(...k); await sleep(200); return text("[data-b=next]"); };
   ok("单个字母不收为快捷键", /仅限功能键或组合键/.test(await bind("e", "KeyE", 69))); await w.key("Escape", "Escape", 27); ok("重复的键不收", /已绑定/.test(await bind("F10", "F10", 0x79))); await w.key("Escape", "Escape", 27);
   {
+    // ADR-039：切同队轴排在显隐提词条下面、默认 Delete；编辑轴时 Delete 照样删动作，不换轴
+    const order = await w.ev(`[...document.querySelectorAll(".kb")].map(b => b.dataset.b + "=" + b.innerText.trim()).join()`);
+    if (out) await w.shot(path.join(out, "keys-order.png"));
+    await w.click("[data-v=vEdit]"); await sleep(150);
+    const state = () => w.ev(`JSON.stringify({id:document.querySelector("#lib .ax.on").dataset.id, n:document.querySelectorAll("#rows .seg.on .k").length})`), before = JSON.parse(await state());
+    await w.key("Home", "Home", 0x24); await w.key("Delete", "Delete", 0x2E); await sleep(150);
+    const after = JSON.parse(await state()); await w.click("#undo"); await sleep(400); for (let n = 0; n < before.n; n++) await w.key("ArrowRight", "ArrowRight", 0x27);      /* 光标放回行尾，后面的项从那里接着打 */
+    ok("ADR-039 切同队轴在第二行、默认 Delete，编辑轴时 Delete 仍删动作", order === "show=End,cycle=Delete,next=F9,prev=Ctrl+F9,edit=F10" && after.id === before.id && after.n === before.n - 1 && JSON.parse(await state()).n === before.n, `${order} ${JSON.stringify({before, after})}`);
+    await w.click("[data-v=vOv]");
+  }
+  {
     const f12Txt = await bind("F12", "F12", 0x7B);
     const f12Wait = await w.ev(`document.querySelector("[data-b=next]").classList.contains("wait")`);
     await w.key("Escape", "Escape", 27);
     ok("T-P1 4.2 改键按 F12 提示被占并保持等待", f12Txt === "F12 键位被占" && f12Wait, `${f12Txt} wait=${f12Wait}`);
+    await w.click("[data-b=cycle]"); await w.key("F8", "F8", 0x77); await sleep(200);      /* 先把 Delete 让出来 */
     await bind("Delete", "Delete", 0x2E);
     await w.click("[data-v=vEdit]"); await sleep(200);
     const segBefore = await cur();
@@ -219,7 +231,7 @@ try {
     await w.click("#imp"); await sleep(120);
     const txtChk = await checkInput("#txt", `(() => { const e = document.querySelector("#txt"); e.focus(); e.value = "pq rs"; e.setSelectionRange(0, 0); })()`, `document.querySelector("#txt").value`, null);
     await w.click("#xImp"); await sleep(120);
-    await w.click("[data-v=vOv]"); await bind("F9", "F9", 0x78);
+    await w.click("[data-v=vOv]"); await bind("F9", "F9", 0x78); await w.click("[data-b=cycle]"); await w.key("Delete", "Delete", 0x2E); await sleep(200);
     await w.click("[data-v=vEdit]");
     const delOk = c => c.afterDel.length === 4 && c.afterCtrlDel.length < c.afterDel.length && c.afterEnd === c.afterCtrlDel.length && c.stayed;
     ok("T-P1 4.1 绑 Delete 后在轴名/备注/导入框按 Delete/Ctrl+Delete/End 归输入框且不翻段",
@@ -351,7 +363,7 @@ try {
       afterDoc.view?.pos?.dock === "keys" && afterDoc.view?.lines === "auto" && afterDoc.view?.note === false &&
       afterDoc.view?.size === 1 && afterDoc.view?.scrim === 0.6 && afterDoc.view?.hud === "key" &&
       afterDoc.auto?.team === true && afterDoc.auto?.follow === true &&
-      afterDoc.binds?.show === "End" && afterDoc.binds?.next === "F9" && afterDoc.binds?.prev === "Ctrl+F9" && afterDoc.binds?.edit === "F10" &&
+      afterDoc.binds?.show === "End" && afterDoc.binds?.next === "F9" && afterDoc.binds?.prev === "Ctrl+F9" && afterDoc.binds?.cycle === "Delete" && afterDoc.binds?.edit === "F10" &&
       JSON.stringify(afterDoc.axes) === axesSnap && afterDoc.cur === curBeforeOv;
     ok("T-P6 悬浮窗恢复默认设置：防误触、改项取消确认、恢复三项且不动轴库", ovResetOk,
       JSON.stringify({defInitDis, dirtyEn, confirmTxt, clearedByChange, flashed, afterDom, view:afterDoc.view, auto:afterDoc.auto, binds:afterDoc.binds, axesSame:JSON.stringify(afterDoc.axes) === axesSnap, curSame:afterDoc.cur === curBeforeOv}));
@@ -1221,9 +1233,52 @@ try {
   }
 
   // 这里悬浮窗开着、用的是默认键位。放在靠后处：切来切去不会影响前面那些看焦点的项
-  const keys = ["F9", "Ctrl+F9", "F10", "End"], held = () => JSON.parse(py("taken=" + keys.join(",")));
-  py("front=game"); await sleep(300); let h = held(); ok("游戏在前时四个快捷键都占住了", h.length === keys.length, "占住 " + h.join(" ") + " 前台 " + info().front);
+  const keys = ["Delete", "F9", "Ctrl+F9", "F10", "End"], held = () => JSON.parse(py("taken=" + keys.join(",")));
+  py("front=game"); await sleep(300); let h = held(); ok("游戏在前时五个快捷键都占住了", h.length === keys.length, "占住 " + h.join(" ") + " 前台 " + info().front);
   py("front=main"); await sleep(300); h = held(); ok("切到工作台后全部放开", !h.length, "还占着 " + h.join(" ") + " 前台 " + info().front);
+
+  // 同队多套轴：工作台右键“设为默认” + 左栏默认徽标 + 游戏内快捷键（cycle）轮切同队轴并同步工作台
+  {
+    const baseLen = (await doc()).axes.length, prevCur = (await doc()).cur;
+    await w.click("[data-v=vEdit]"); await sleep(100);
+    await w.click(`[data-id="b_katixiya_xiaqian"]`); await sleep(200);
+    // 右键自带卡夏千轴 -> 创建副本
+    await w.ev(`document.querySelector('[data-id="b_katixiya_xiaqian"]').dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true, clientX:80, clientY:120}))`);
+    await sleep(120);
+    await w.ev(`[...document.querySelectorAll("#pop > button")].find(b => b.textContent.trim() === "创建副本")?.click()`);
+    await sleep(250);
+    const copyId = (await doc()).cur;
+    const beforeSet = await w.ev(`({rows:[...document.querySelectorAll("#lib .ax")].filter(e => e.dataset.id === "b_katixiya_xiaqian" || e.dataset.id === ${JSON.stringify(copyId)}).map(e => ({id:e.dataset.id, sub:e.classList.contains("sub"), def:!!e.querySelector(".def")}))})`);
+    // 右键副本 -> 设为默认
+    await w.ev(`document.querySelector('[data-id="${copyId}"]').dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true, clientX:80, clientY:160}))`);
+    await sleep(120);
+    const hasSetDefBtn = await w.ev(`[...document.querySelectorAll("#pop > button")].some(b => b.textContent.trim() === "设为默认")`);
+    await w.ev(`[...document.querySelectorAll("#pop > button")].find(b => b.textContent.trim() === "设为默认")?.click()`);
+    await sleep(250);
+    const afterSet = await w.ev(`({rows:[...document.querySelectorAll("#lib .ax")].filter(e => e.dataset.id === "b_katixiya_xiaqian" || e.dataset.id === ${JSON.stringify(copyId)}).map(e => ({id:e.dataset.id, sub:e.classList.contains("sub"), def:!!e.querySelector(".def")}))})`);
+    if (out) await w.shot(path.join(out, "multi-axis-default.png"));
+    // 游戏内按 cycle 快捷键切回自带卡夏千轴，验证工作台自动同步
+    py("front=game"); await sleep(300);
+    await act("cycle"); await sleep(500);
+    const afterCycleCur = (await doc()).cur;
+    py("front=main"); await sleep(200);
+    // 清理临时副本并把自带卡夏千还原为默认
+    await w.ev(`document.querySelector('[data-id="${copyId}"]').dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true, clientX:80, clientY:160}))`);
+    await sleep(100);
+    await w.ev(`[...document.querySelectorAll("#pop > button")].find(b => b.textContent.trim() === "删除")?.click()`);
+    await sleep(250);
+    const restored = await doc();
+    const kxqRestoredDef = !!restored.axes.find(a => a.id === "b_katixiya_xiaqian")?.def;
+    await w.click(`[data-id="${prevCur}"]`); await sleep(200);
+    const multiOk = copyId !== "b_katixiya_xiaqian" && hasSetDefBtn &&
+      beforeSet.rows[0]?.id === "b_katixiya_xiaqian" && beforeSet.rows[0]?.def &&
+      afterSet.rows[0]?.id === copyId && !afterSet.rows[0]?.sub && afterSet.rows[0]?.def &&
+      afterSet.rows[1]?.id === "b_katixiya_xiaqian" && afterSet.rows[1]?.sub && !afterSet.rows[1]?.def &&
+      afterCycleCur === "b_katixiya_xiaqian" &&
+      restored.axes.length === baseLen && kxqRestoredDef;
+    ok("同队多套轴：右键设为默认置顶标徽、游戏内快捷键轮切并同步、删后自动补回默认", multiOk,
+      JSON.stringify({copyId, hasSetDefBtn, beforeSet, afterSet, afterCycleCur, len:restored.axes.length, kxqRestoredDef}));
+  }
 
   // ReShade 插件版：继续用当前假插件验证逐帧换段、淡出不重发、静止不发、调位新位置、无雾、断连不回外置窗
   py("front=game"); await sleep(500); const view = (await doc()).view;
@@ -1932,7 +1987,7 @@ try {
   }
   ok("网页没有报错", !w.errors.length && !o.errors.length, [...w.errors, ...o.errors].join(" / "));
   const gone = new Promise(r => app.once("exit", () => r(true))); w.click("#wX").catch(() => {}); ok("关工作台就退出", await Promise.race([gone, sleep(3000).then(() => false)]));
-  const saved = JSON.parse(fs.readFileSync(path.join(data, "data.json"), "utf8")); ok("存档完整", saved.builtinVer === 5 && saved.axes.length === 15 && saved.binds.show === "End" && saved.binds.next === "F9" && saved.binds.edit === "F10" && saved.view?.hud === "pad");
+  const saved = JSON.parse(fs.readFileSync(path.join(data, "data.json"), "utf8")); ok("存档完整", saved.builtinVer === 5 && saved.axes.length === 15 && saved.binds.show === "End" && saved.binds.next === "F9" && saved.binds.cycle === "Delete" && saved.binds.edit === "F10" && saved.view?.hud === "pad");
 
   // T-P4：用同一份存档重开工作台，仍保持手柄界面
   const PORT_RE = 9335, exeRe = process.env.CZ_EXE || path.join(root, "src-tauri/target/debug/chaozhou.exe");
@@ -2295,7 +2350,7 @@ try {
       builtinVer: 5,
       cur: "ro_axis",
       axes: [{id:"ro_axis", ...roAxisBody, src:"自建", def:true, origin:roAxisBody}],
-      binds: {show:"End", next:"F9", prev:"Ctrl+F9", edit:"F10"},
+      binds: {show:"End", next:"F9", prev:"Ctrl+F9", cycle:"Delete", edit:"F10"},
       view: {pos:{dock:"keys"}, lines:"auto", note:false, size:1, scrim:0.6, hud:"key"}
     }, null, 2);
     fs.writeFileSync(roFile, roPayload, "utf8");

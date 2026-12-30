@@ -17,11 +17,12 @@ if (!readonly && (mig.changed || loadedAxes.length < boot.doc.axes?.length)){
 }
 const DEFAULT_AXES = clone(AXES);
 AXES.splice(0, AXES.length, ...mig.axes);
+const defFixed = normalizeDefs(AXES);
 AXES.forEach(a => { delete a._p; a.origin = a.origin || body(a); a.saved = body(a); });
 let env = boot.env, failed = boot.failed, saveErr = "", restarting = false, appConfigCleared = false, view = normView(boot.doc.view), auto = {team:true, follow:true, ...boot.doc.auto}, team = boot.team, standby = !!boot.doc.standby, standbyErr = "";
 let card = {wide:!!boot.doc.card?.wide, note:boot.doc.card?.note !== false, by:typeof boot.doc.card?.by === "string" ? boot.doc.card.by.slice(0, 20) : ""};
 const teamKey = t => [...t].sort().join(), num = s => `<span class="l">${esc(s)}</span>`, zh = s => `<span class="c">${esc(s)}</span>`;
-let cur = AXES.find(a => a.id === boot.doc.cur) || AXES[0], row = 0, caret = 0, binds = {...BINDS, ...boot.doc.binds};
+let cur = AXES.find(a => a.id === boot.doc.cur) || AXES[0], row = 0, caret = 0, binds = normBinds(boot.doc.binds);
 
 /* 改完停手一小会儿就存。内容没变不写盘 */
 const wrote = {}, waits = {};
@@ -36,7 +37,7 @@ const hist = new Map();
 const histOf = id => { let h = hist.get(id); if (!h) hist.set(id, h = {past:[], future:[]}); return h; };
 const shot = () => JSON.stringify({id:cur.id, d:body(cur), row, caret});
 const snap = () => { markUserEdit(); dismissRemoval?.(); const h = histOf(cur.id); h.past.push(shot()); if (h.past.length > 80) h.past.shift(); h.future = []; };
-function restore(s){ markUserEdit(); dismissRemoval?.(); closePop(); const o = JSON.parse(s), a = AXES.find(x => x.id === o.id); if (!a) return; cur = a; Object.assign(a, o.d); row = o.row; caret = o.caret; draw({head:1, lib:1}); }
+function restore(s){ markUserEdit(); dismissRemoval?.(); closePop(); const o = JSON.parse(s), a = AXES.find(x => x.id === o.id); if (!a) return; cur = a; Object.assign(a, o.d); normalizeDefs(AXES); row = o.row; caret = o.caret; draw({head:1, lib:1}); }
 const undo = () => { const h = histOf(cur.id); if (h.past.length){ h.future.push(shot()); restore(h.past.pop()); } }, redo = () => { const h = histOf(cur.id); if (h.future.length){ h.past.push(shot()); restore(h.future.pop()); } };
 const dirty = (a = cur) => !same(body(a), a.saved);
 function drawHist(noSave){ if (!noSave) save(); const h = histOf(cur.id), d = dirty(); $("#undo").disabled = !h.past.length; $("#redo").disabled = !h.future.length; $("#save").disabled = !d; $("#save").classList.toggle("on", d); $("#reset").disabled = !d; $("#reset").classList.toggle("dirty", d); }
@@ -58,19 +59,41 @@ $("#reset").onclick = e => {
 function open(a, r = 0){ dismissRemoval?.(); cur = a; row = r; caret = 99; draw({head:1, lib:1}); }
 
 /* ---------- 轴库：一队一行，同队的其他轴缩进在下面 ---------- */
-function axRow(a, sub){ return `<button class="ax${a === cur ? " on" : ""}${sub ? " sub" : ""}" data-id="${a.id}" title="${esc(a.name)}"><span class="t3">${sub ? "" : a.team.map(avatar).join("")}</span><span><b>${esc(a.name)}</b><small>${a.team.map(c => CH[c]?.s || "").join(" ")}</small></span>${num(a.sec ? a.sec + "s" : "")}</button>`; }
+function axRow(a, sub, multi){ return `<button class="ax${a === cur ? " on" : ""}${sub ? " sub" : ""}" data-id="${a.id}" title="${esc(a.name)}"><span class="t3">${sub ? "" : a.team.map(avatar).join("")}</span><span><b>${esc(a.name)}</b><small>${a.team.map(c => CH[c]?.s || "").join(" ")}${!sub && multi && a.def ? `<em class="def">默认</em>` : ""}</small></span>${num(a.sec ? a.sec + "s" : "")}</button>`; }
 function drawLib(){
   save();
   const k = $("#q").value.trim().toLowerCase(), hit = a => !k || a.name.toLowerCase().includes(k) || a.team.some(c => { const h = CH[c]; return h && (h.n.includes(k) || h.s === k || h.py.startsWith(k) || h.ini.startsWith(k)); }) || [...k].every(x => a.team.some(c => CH[c]?.s === x));
+  const sqCount = new Map(); AXES.forEach(a => { const s = squad(a.team); sqCount.set(s, (sqCount.get(s) || 0) + 1); });
   const g = []; AXES.filter(hit).forEach(a => { const t = teamKey(a.team); let x = g.find(y => y.t === t); if (!x) g.push(x = {t, l:[]}); a.def ? x.l.unshift(a) : x.l.push(a); });
-  $("#lib").innerHTML = g.map(x => x.l.map((a, i) => axRow(a, i > 0)).join("")).join("") || `<div class="none">无匹配结果，可换关键词或导入新轴</div>`;
+  $("#lib").innerHTML = g.map(x => x.l.map((a, i) => axRow(a, i > 0, (sqCount.get(squad(a.team)) || 0) > 1)).join("")).join("") || `<div class="none">无匹配结果，可换关键词或导入新轴</div>`;
 }
 $("#q").oninput = drawLib;
-$(".lib").addEventListener("click", e => { const b = e.target.closest("[data-id]"); if (b){ if (team && auto.team){ markUserEdit(); store("pick", {id:b.dataset.id, team}); } open(AXES.find(a => a.id === b.dataset.id)); b.blur(); } });
+$(".lib").addEventListener("click", e => {
+  const b = e.target.closest("[data-id]");
+  if (b){
+    const target = AXES.find(a => a.id === b.dataset.id);
+    if (!target) return;
+    if (team && auto.team){
+      markUserEdit();
+      const sameTeam = team.every(Boolean) && squad(target.team) === squad(team);
+      store("pick", sameTeam ? null : {id:target.id, team});
+    }
+    open(target); flush(); b.blur();
+  }
+});
 $(".lib").addEventListener("contextmenu", e => {
   const b = e.target.closest("[data-id]"); if (!b) return; e.preventDefault();
   const a = AXES.find(x => x.id === b.dataset.id);
-  const items = [["创建副本", () => { markUserEdit(); const c = Object.assign(clone(a), {id:"c" + Date.now(), name:a.name + " 副本", def:false}); c.origin = body(c); c.saved = body(c); AXES.splice(AXES.indexOf(a) + 1, 0, c); open(c); }]];
+  const items = [];
+  if (squadAxes(AXES, a.team).length > 1 && !a.def){
+    items.push(["设为默认", () => {
+      markUserEdit();
+      setDefaultAxis(AXES, a.id);
+      if (team && auto.team && team.every(Boolean) && squad(a.team) === squad(team)) store("pick", null);
+      open(a); flush();
+    }]);
+  }
+  items.push(["创建副本", () => { markUserEdit(); const c = Object.assign(clone(a), {id:"c" + Date.now(), name:a.name + " 副本", def:false}); c.origin = body(c); c.saved = body(c); AXES.splice(AXES.indexOf(a) + 1, 0, c); normalizeDefs(AXES); open(c); flush(); }]);
   if (a.builtin && a.origin && !same(body(a), a.origin)){
     items.push(["重置为初始版本", () => {
       markUserEdit(); dismissRemoval?.();
@@ -90,13 +113,14 @@ function remove(a){
   if (AXES.length < 2) return;
   markUserEdit(); dismissRemoval?.();
   if (pendingRm) pendingRm.finish();
-  const i = AXES.indexOf(a); AXES.splice(i, 1); if (cur === a) open(AXES[Math.max(0, i - 1)]); else drawLib();
+  const prevDefs = squadAxes(AXES, a.team).map(x => [x, !!x.def]);
+  const i = AXES.indexOf(a); AXES.splice(i, 1); normalizeDefs(AXES); if (cur === a) open(AXES[Math.max(0, i - 1)]); else drawLib(); flush();
   const ft = $("#ft"), old = ft.innerHTML; ft.innerHTML = `<p>已移除 ${esc(a.name)}</p><button class="btn" id="unrm">撤回</button>`;
   const clear = () => { clearTimeout(t); ft.innerHTML = old; bindFt(); pendingRm = null; };
   const finish = () => { clear(); hist.delete(a.id); };
   const t = setTimeout(finish, 6000);
   pendingRm = {finish};
-  $("#unrm").onclick = () => { clear(); AXES.splice(i, 0, a); open(a); };
+  $("#unrm").onclick = () => { clear(); AXES.splice(i, 0, a); for (const [x, d] of prevDefs) x.def = d; normalizeDefs(AXES); open(a); flush(); };
 }
 
 /* ---------- 总谱 ---------- */
@@ -169,7 +193,9 @@ addEventListener("keydown", e => {
   if (e.key === "Escape"){ if (!$("#picView").hidden) closePicView(); else if ($("#pop").classList.contains("on")) closePop(); else if ($("#ov").classList.contains("on")) closeImp(); else if ($("#exOv").classList.contains("on")) closeExp(); return; }
   const isText = e.target?.matches?.('textarea,input:not([type="range"])');
   const keepForInput = isText && !e.altKey && /^(Home|End|Insert|Delete|PageUp|PageDown)$/.test(e.key);
-  const hot = !keepForInput && Object.keys(binds).find(k => binds[k] === combo(e) || binds[k] === combo(e, true)); if (hot){ e.preventDefault(); if (!e.repeat) invoke("act", {name:hot}); return; }
+  /* 编辑轴时 Delete 是删动作，不当快捷键：默认的切同队轴就是它（ADR-039） */
+  const keepForEdit = e.key === "Delete" && !e.ctrlKey && !e.altKey && $("#vEdit").classList.contains("on");
+  const hot = !keepForInput && !keepForEdit && Object.keys(binds).find(k => binds[k] === combo(e) || binds[k] === combo(e, true)); if (hot){ e.preventDefault(); if (!e.repeat) invoke("act", {name:hot}); return; }
   if (/^F\d+$/.test(e.key) || e.ctrlKey && /^Key[RPFGJUS]$/.test(e.code)) e.preventDefault();      /* 网页自带的刷新、打印、查找在这里没有意义 */
   if ($("#ov").classList.contains("on") || $("#exOv").classList.contains("on") || !$("#vEdit").classList.contains("on") || $("#pop").classList.contains("on")) return;
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === "KeyS"){ e.preventDefault(); saveCur(); return; }
@@ -253,6 +279,10 @@ $("#tm").onclick = () => {
       for (const g of all()) if (g.c === removed) g.c = T[old.indexOf(removed)];
     }
     cur.team = T;
+    if (squad(old) !== squad(T)){
+      cur.def = !AXES.some(x => x !== cur && squad(x.team) === squad(T) && x.def);
+      normalizeDefs(AXES);
+    }
     draw({head:1, lib:1}); $("#tm").classList.add("open");
   });
 };
@@ -261,13 +291,13 @@ let nameSnap = false; ["#nm", "#sec"].forEach(s => { $(s).onfocus = () => nameSn
 $("#nm").oninput = e => { if (!nameSnap){ snap(); nameSnap = true; } cur.name = e.target.value || "未命名"; drawLib(); drawHist(); drawLive(); }; $("#sec").oninput = e => { if (!nameSnap){ snap(); nameSnap = true; } cur.sec = +e.target.value || 0; drawLib(); drawHist(); };
 const flash = (b, t) => { const o = b.dataset.o || (b.dataset.o = b.textContent); b.style.minWidth = b.offsetWidth + "px"; b.textContent = t; clearTimeout(b._t); b._t = setTimeout(() => b.textContent = o, 1400); };
 $("#copy").onclick = e => { const t = [["启动轴", cur.open], ["循环轴", cur.loop]].filter(x => x[1].length).map(([h, l]) => h + "\n" + l.map(g => `【${CH[g.c].n}】：${g.a.filter(x => x !== "|").map(x => x.endsWith("?") ? x.slice(0, -1) + "（有就打）" : x).join("-")}${cur.team.length > 1 && g.x ? `（${condText(g.x)}）` : ""}`).join("\n")).join("\n"); const b = e.currentTarget; navigator.clipboard.writeText(t).then(() => flash(b, "已复制"), () => flash(b, "复制失败")); };
-function bindFt(){ $("#imp").onclick = openImp; $("#blank").onclick = () => { markUserEdit(); const a = {id:"n" + Date.now(), name:"未命名", sec:25, src:"自建", team:[...cur.team], open:[], loop:[{c:cur.team[0], a:[], x:"", n:""}]}; a.origin = body(a); a.saved = body(a); AXES.unshift(a); open(a); $("#lib").scrollTop = 0; $("#tm").click(); }; }
+function bindFt(){ $("#imp").onclick = openImp; $("#blank").onclick = () => { markUserEdit(); const hasDef = AXES.some(x => squad(x.team) === squad(cur.team) && x.def); const a = {id:"n" + Date.now(), name:"未命名", sec:25, src:"自建", def:!hasDef, team:[...cur.team], open:[], loop:[{c:cur.team[0], a:[], x:"", n:""}]}; a.origin = body(a); a.saved = body(a); AXES.unshift(a); normalizeDefs(AXES); open(a); flush(); $("#lib").scrollTop = 0; $("#tm").click(); }; }
 
 /* ---------- 插件与更新 ---------- */
 let activeView = "vEdit", plgLoaded = false;
 let plgScan = {games:[], active_dir:null, active_source:null, report:null, error:""}, plgBusy = false, plgErr = "", plgNote = "";
 let confirmOp = "", confirmTimer = 0, cleanRsCfg = false, cleanAppCfg = false;
-let updInfo = {app_version:boot.appVersion || "1.0.0", rev:boot.rev || "", route:"gitee", auto_check:true, last_checked_at:null};
+let updInfo = {app_version:boot.appVersion || "1.0.1", rev:boot.rev || "", route:"gitee", auto_check:true, last_checked_at:null};
 let updCfg = {route:"gitee", auto_check:true, last_checked_at:null};
 let updCheck = null, updChecking = false, updCheckGen = 0, updErr = "", appStaged = null, updBootTimer = 0;
 let dlTarget = "", dlRoute = "", dlDone = 0, dlTotal = 0, dlPct = 0, dlCancelled = false;
@@ -476,7 +506,7 @@ function drawPlg(){
       <div class="srow"><span class="sk">ReShade</span><span class="sv">${plgReshadeText(r?.reshade)}${rsSub}</span><span class="sa"><button class="lk" id="plgRescanRow"${anyBusy ? " disabled" : ""}>重新检测</button></span></div>
     </div>`;
 
-  const appVer = cleanVer(updInfo.app_version || boot.appVersion || "1.0.0");
+  const appVer = cleanVer(updInfo.app_version || boot.appVersion || "1.0.1");
   const revTitle = shortRev(updInfo.rev || boot.rev);
   let verStCls = "ver-st", verStTxt = "", railBody = "";
 
@@ -1646,13 +1676,13 @@ $("#okImp").onclick = () => {
     const dup = findSameAxis(impAxis);
     if (dup){ closeImp(); open(dup); return; }
     markUserEdit();
-    const mate = AXES.find(x => teamKey(x.team) === teamKey(impAxis.team));
-    const a = {id:"i" + Date.now(), name:impAxis.name, sec:impAxis.sec, src:"导入", team:[...impAxis.team], def:!mate, open:clone(impAxis.open), loop:clone(impAxis.loop)};
-    a.origin = body(a); a.saved = body(a); AXES.splice(mate ? AXES.indexOf(mate) + 1 : 0, 0, a); closeImp(); open(a); return;
+    const mate = AXES.find(x => teamKey(x.team) === teamKey(impAxis.team)), hasDef = AXES.some(x => squad(x.team) === squad(impAxis.team) && x.def);
+    const a = {id:"i" + Date.now(), name:impAxis.name, sec:impAxis.sec, src:"导入", team:[...impAxis.team], def:!hasDef, open:clone(impAxis.open), loop:clone(impAxis.loop)};
+    a.origin = body(a); a.saved = body(a); AXES.splice(mate ? AXES.indexOf(mate) + 1 : 0, 0, a); normalizeDefs(AXES); closeImp(); open(a); flush(); return;
   }
   markUserEdit();
   const f = g => ({c:resolvedChar(g), a:g.a.map(showT), x:g.x, n:g.n}), team = [...new Set([...R.open, ...R.loop].map(resolvedChar))];
-  const mate = AXES.find(a => teamKey(a.team) === teamKey(team)), a = {id:"i" + Date.now(), name:"新导入轴", sec:25, src:"导入", team:mate ? [...mate.team] : team, def:!mate, open:R.open.map(f), loop:R.loop.map(f)}; a.origin = body(a); a.saved = body(a); AXES.splice(mate ? AXES.indexOf(mate) + 1 : 0, 0, a); closeImp(); open(a); $("#nm").focus(); $("#nm").select();
+  const mate = AXES.find(a => teamKey(a.team) === teamKey(team)), hasDef = AXES.some(x => squad(x.team) === squad(team) && x.def), a = {id:"i" + Date.now(), name:"新导入轴", sec:25, src:"导入", team:mate ? [...mate.team] : team, def:!hasDef, open:R.open.map(f), loop:R.loop.map(f)}; a.origin = body(a); a.saved = body(a); AXES.splice(mate ? AXES.indexOf(mate) + 1 : 0, 0, a); normalizeDefs(AXES); closeImp(); open(a); flush(); $("#nm").focus(); $("#nm").select();
 };
 
 /* ---------- 导出卡片：左边就是成图，右边版式、备注、署名 ---------- */
@@ -1721,10 +1751,11 @@ await Promise.all([listen("closing", bye), listen("env", e => seen(e.payload)), 
   }),
   listen("put", e => { const p = e.payload; if (p.from === "main") return;
     if (p.key === "view"){ view = normView(p.value); wrote.view = JSON.stringify(view); clearOvResetConfirm(); if (cvScene.o.hud !== view.hud) cvScene.set({hud:view.hud}); drawView(); }
+    if (p.key === "pick"){ wrote.pick = JSON.stringify(p.value); }
     if (p.key === "cur"){ wrote.cur = JSON.stringify(p.value); const a = AXES.find(x => x.id === p.value); if (a && a !== cur){ closePop(); open(a); if ($("#vOv").classList.contains("on")) openView(); if ($("#exOv").classList.contains("on")) renderExp(); } } })]);     /* 认队换了轴：跟过去，不进撤销记录 */
 
 bindFt(); drawKb(); drawSeen(); drawStandby(); more(); open(cur, 0); drawPlugChrome(); drawView(); pvStrip.onlayout(); layCv();
-if (mig.changed){ await flush(); await store("builtinVer", mig.ver); }
+if (mig.changed || defFixed){ await flush(); if (mig.changed) await store("builtinVer", mig.ver); }
 await store("binds", binds); seen((await invoke("load")).env); invoke("ready");
 await Promise.all([loadUpdateInfo(), scanPlugin()]);
 if (updCfg.auto_check) updBootTimer = setTimeout(() => { updBootTimer = 0; if (updCfg.auto_check) runUpdateCheck({silent:true}); }, 3000);

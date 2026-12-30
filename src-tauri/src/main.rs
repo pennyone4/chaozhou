@@ -723,13 +723,16 @@ fn overlay_style(h: isize, touchable: bool) {
     }
 }
 
-const DEFAULT_BINDS: [(&str, &str); 4] = [
+const DEFAULT_BINDS: [(&str, &str); 5] = [
     ("show", "End"),
+    ("cycle", "Delete"),
     ("next", "F9"),
     ("prev", "Ctrl+F9"),
     ("edit", "F10"),
 ];
-const FALLBACK_BINDS: [&str; 7] = ["End", "F9", "F10", "F11", "Ctrl+F9", "Ctrl+F10", "Ctrl+F11"];
+const FALLBACK_BINDS: [&str; 9] = [
+    "End", "F9", "F10", "F11", "F8", "Ctrl+F9", "Ctrl+F10", "Ctrl+F11", "Ctrl+F8",
+];
 
 /// 旧存档若绑了 F12（或组合），先换回默认键；默认键被占用时按固定候选表取第一个空的。
 fn repair_f12_binds(raw: &Value) -> Option<serde_json::Map<String, Value>> {
@@ -764,6 +767,42 @@ fn repair_f12_binds(raw: &Value) -> Option<serde_json::Map<String, Value>> {
             .get(action)
             .and_then(Value::as_str)
             .is_some_and(keys::is_f12)
+        {
+            continue;
+        }
+        let picked = std::iter::once(def)
+            .chain(FALLBACK_BINDS)
+            .find(|cand| keys::parse(cand).is_some_and(|k| !used.contains(&k)))
+            .unwrap_or(def);
+        if let Some(k) = keys::parse(picked) {
+            used.push(k);
+        }
+        out.insert(action.to_string(), json!(picked));
+    }
+    Some(out)
+}
+
+/// 老存档缺少新增动作（如切同队轴 cycle）时，自动补默认键；若默认键已被别的动作占用，按候选表避让。
+fn fill_missing_binds(raw: &Value) -> Option<serde_json::Map<String, Value>> {
+    let obj = raw.as_object()?;
+    let missing = DEFAULT_BINDS.iter().any(|(action, _)| {
+        !obj.get(*action)
+            .and_then(Value::as_str)
+            .is_some_and(|s| keys::parse(s).is_some())
+    });
+    if !missing {
+        return None;
+    }
+    let mut out = obj.clone();
+    let mut used: Vec<keys::Key> = DEFAULT_BINDS
+        .iter()
+        .filter_map(|(action, _)| obj.get(*action)?.as_str().and_then(keys::parse))
+        .collect();
+    for (action, def) in DEFAULT_BINDS {
+        if obj
+            .get(action)
+            .and_then(Value::as_str)
+            .is_some_and(|s| keys::parse(s).is_some())
         {
             continue;
         }
@@ -1661,6 +1700,9 @@ fn main() {
             if let Some(repaired) = store.doc.get("binds").and_then(repair_f12_binds) {
                 store.patch_in_memory("binds", Value::Object(repaired));
             }
+            if let Some(filled) = store.doc.get("binds").and_then(fill_missing_binds) {
+                store.patch_in_memory("binds", Value::Object(filled));
+            }
             let card = card::Runner::new(dir.join("import.log"));
             let (a, b) = (h.clone(), h.clone());
             let keys = keys::Keys::start(
@@ -1844,8 +1886,8 @@ mod tests {
             wanted_keys(&env(true, true, Front::Main)).is_empty(),
             "工作台自己处理"
         );
-        assert_eq!(wanted_keys(&env(true, true, Front::Game)).len(), 4);
-        assert_eq!(wanted_keys(&env(true, true, Front::Overlay)).len(), 4);
+        assert_eq!(wanted_keys(&env(true, true, Front::Game)).len(), 5);
+        assert_eq!(wanted_keys(&env(true, true, Front::Overlay)).len(), 5);
         assert_eq!(wanted_keys(&env(false, true, Front::Game)), ["show"]);
         assert!(
             wanted_keys(&env(false, false, Front::Other)).is_empty(),
@@ -1853,7 +1895,7 @@ mod tests {
         );
         assert_eq!(
             wanted_keys(&env(true, false, Front::Other)).len(),
-            4,
+            5,
             "没开游戏时在桌面上试"
         );
     }
@@ -1927,6 +1969,37 @@ mod tests {
 
         let partial = repair_f12_binds(&json!({"show": "F12"})).unwrap();
         assert_eq!(partial["show"], "End");
+    }
+
+    #[test]
+    fn fills_missing_cycle_bind_and_avoids_conflict() {
+        assert!(fill_missing_binds(&json!({
+            "show": "End",
+            "next": "F9",
+            "prev": "Ctrl+F9",
+            "cycle": "Delete",
+            "edit": "F10"
+        }))
+        .is_none());
+
+        let legacy = fill_missing_binds(&json!({
+            "show": "End",
+            "next": "F9",
+            "prev": "Ctrl+F9",
+            "edit": "F10"
+        }))
+        .unwrap();
+        assert_eq!(legacy["cycle"], "Delete");
+
+        let busy = fill_missing_binds(&json!({
+            "show": "Delete",
+            "next": "F9",
+            "prev": "Ctrl+F9",
+            "edit": "F10"
+        }))
+        .unwrap();
+        assert_eq!(busy["show"], "Delete");
+        assert_eq!(busy["cycle"], "End");
     }
 
     #[test]

@@ -3,7 +3,21 @@ const {invoke} = window.__TAURI__.core, {listen} = window.__TAURI__.event;
 const VIEW = {pos:{dock:"keys"},lines:"auto", note:false, size:1, scrim:.6, hud:"key"};
 const normHud = h => h === "pad" ? "pad" : "key";
 const normView = v => { const o = {...VIEW, ...v}; o.hud = normHud(o.hud); return o; };
-const BINDS = {show:"End", next:"F9", prev:"Ctrl+F9", edit:"F10"};
+const BINDS = {show:"End", cycle:"Delete", next:"F9", prev:"Ctrl+F9", edit:"F10"};
+const FALLBACK_BINDS = ["End", "F9", "F10", "F11", "F8", "Ctrl+F9", "Ctrl+F10", "Ctrl+F11", "Ctrl+F8"];
+const normBinds = raw => {
+  const src = raw && typeof raw === "object" ? raw : {}, out = {}, used = new Set();
+  for (const k of Object.keys(BINDS)){
+    const v = typeof src[k] === "string" && src[k].trim();
+    if (v && !used.has(v)){ out[k] = v; used.add(v); }
+  }
+  for (const k of Object.keys(BINDS)){
+    if (out[k]) continue;
+    const pick = [BINDS[k], ...FALLBACK_BINDS].find(c => !used.has(c)) || BINDS[k];
+    out[k] = pick; used.add(pick);
+  }
+  return out;
+};
 
 /* 画面像素换成 1080p 单位：按宽高里更紧的一边等比缩放，超宽屏和 16:10 都不变形 */
 const unit = a => Math.min(a.w / 1920, a.h / 1080) || 1;

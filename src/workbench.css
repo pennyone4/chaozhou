@@ -54,7 +54,8 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
 .ax.on{background:var(--b3);color:var(--ink)}
 .ax .t3{display:flex;gap:4px}.ax .t3 .av{width:26px;height:26px}.ax .t3 .av img.e{width:12px;height:12px;right:-3px;bottom:-2px}
 .ax b{display:block;font-weight:600;font-size:13.5px;line-height:19px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ax small{display:block;font-size:12px;line-height:16px;color:var(--ink3)}
+.ax small{display:flex;align-items:center;gap:6px;font-size:12px;line-height:16px;color:var(--ink3)}
+.ax small .def{font-style:normal;font-size:10.5px;line-height:15px;padding:0 5px;border-radius:3px;background:rgba(240,206,134,.14);color:var(--gold)}
 .ax>.l{font-size:13px;color:var(--ink3);font-weight:400}
 .ax.sub{height:34px}.ax.sub small{display:none}
 .none{padding:18px;color:var(--ink3)}

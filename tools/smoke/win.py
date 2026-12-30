@@ -79,10 +79,21 @@ def fake(img, x, y, w, h, life):
         u.DispatchMessageW(C.byref(msg))
 
 
+NAMED_VK = {
+    "Insert": 0x2D,
+    "Delete": 0x2E,
+    "Home": 0x24,
+    "End": 0x23,
+    "PageUp": 0x21,
+    "PageDown": 0x22,
+}
+
+
 def taken(key):
-    """键有没有被占用：试着登记，报 1409 就是被占了；登记上了立刻放掉。不发送任何按键。只认 F 键和 Ctrl+F 键。"""
+    """键有没有被占用：试着登记，报 1409 就是被占了；登记上了立刻放掉。不发送任何按键。支持 F 键与常见功能键。"""
     mods, name = (0x2, key[5:]) if key.startswith("Ctrl+") else (0, key)
-    if u.RegisterHotKey(None, 1, mods, 0x6F + int(name[1:])):
+    vk = NAMED_VK[name] if name in NAMED_VK else 0x6F + int(name[1:])
+    if u.RegisterHotKey(None, 1, mods, vk):
         u.UnregisterHotKey(None, 1)
         return False
     err = C.get_last_error()

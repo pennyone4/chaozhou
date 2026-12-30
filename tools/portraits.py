@@ -4,7 +4,7 @@
   python tools/portraits.py
 
 格式（小端）：2 字节条数；每条 = 1 字节名字长度 + 名字 + 64x64 明暗 + 64x64 标记（1 = 不透明，2 = 这里能看）。
-icons.bin：6 张属性图缩到 20 像素宽后取中间 17x17 的不透明度，顺序同 ELS，共 6 x 17 x 17 字节。
+icons.bin：6 张属性图各缩到 WIDTHS 里的每种宽度，取中间 17x17 的不透明度；先按 ELS 再按宽度排，共 6 x 6 x 17 x 17 字节。
 """
 import glob
 import os
@@ -19,6 +19,8 @@ AV = os.path.join(ASSETS, "av")
 OUT = os.path.join(ROOT, "src-tauri", "src", "portraits.bin")
 ICONS_OUT = os.path.join(ROOT, "src-tauri", "src", "icons.bin")
 ELS = ("fusion", "glacio", "electro", "aero", "spectro", "havoc")
+# 游戏里每种属性的圆标大小不一样（实拍量得 18 到 23.5），只按一种大小做模板，细圈的湮灭会掉到 0.5 以下（B-048）
+WIDTHS = (17, 18.5, 20, 21.5, 23, 24.5)
 N = 64
 yy, xx = np.mgrid[0:N, 0:N] / N
 
@@ -45,12 +47,13 @@ def main():
     with open(OUT, "wb") as f:
         f.write(struct.pack("<H", len(out)) + b"".join(out))
     print(f"{len(out)} 条，{os.path.getsize(OUT)} 字节")
-    k = 90 / 20
     icons = []
     for e in ELS:
         a = Image.open(os.path.join(ASSETS, f"el-{e}.png")).convert("RGBA").getchannel("A")
-        crop = a.resize((17, 17), Image.BOX, box=(45 - 8.5 * k, 45 - 8.5 * k, 45 + 8.5 * k, 45 + 8.5 * k))
-        icons.append(np.asarray(crop, dtype=np.uint8).tobytes())
+        for w in WIDTHS:
+            r = 8.5 * 90 / w
+            crop = a.resize((17, 17), Image.BOX, box=(45 - r, 45 - r, 45 + r, 45 + r))
+            icons.append(np.asarray(crop, dtype=np.uint8).tobytes())
     with open(ICONS_OUT, "wb") as f:
         f.write(b"".join(icons))
     print(f"icons: {len(icons)} 张，{os.path.getsize(ICONS_OUT)} 字节")

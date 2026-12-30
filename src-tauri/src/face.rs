@@ -583,8 +583,84 @@ impl Default for Matcher {
     }
 }
 
+/// 每种属性有谁，顺序同 icons.bin。和 src/axes.js 的角色表对得上（有单测），加角色时两边一起加
+const ELEMENTS: [&[&str]; 6] = [
+    // fusion
+    &[
+        "anna",
+        "jingran",
+        "daniya",
+        "aimisi",
+        "moning",
+        "jiabeilina",
+        "lupa",
+        "bulante",
+        "changli",
+        "anke",
+        "chixia",
+        "motefei",
+    ],
+    // glacio
+    &[
+        "suisui", "luosela", "feixue", "kelaita", "zhezhi", "lingyang", "youhu", "baizhi", "sanhua",
+    ],
+    // electro
+    &[
+        "suoming",
+        "xin",
+        "libeika",
+        "aogusita",
+        "xiangliyao",
+        "yinlin",
+        "kakaluo",
+        "buling",
+        "dengdeng",
+        "yuanwu",
+    ],
+    // aero
+    &[
+        "qingxiao", "xigelika", "qiuyuan", "younuo", "xiakong", "katixiya", "jiyan", "jianxin",
+        "yangyang", "qiushui",
+    ],
+    // spectro
+    &[
+        "luxier",
+        "lili",
+        "luxi",
+        "luhesi",
+        "linnai",
+        "zanni",
+        "feibi",
+        "shouanren",
+        "jinxi",
+        "weilinai",
+    ],
+    // havoc
+    &[
+        "xuanling",
+        "qianxiao",
+        "fuluoluo",
+        "kanteleila",
+        "luokeke",
+        "chun",
+        "danjin",
+        "taoqi",
+    ],
+];
+/// 每种属性做了几种大小的圆标模板（tools/portraits.py 的 WIDTHS）
+const ICON_WIDTHS: usize = 6;
+
+/// 这个人的圆标可能是哪几种属性：查得到就只比那一种，漂泊者和不认识的六种都比
+fn elements_of(name: &str) -> std::ops::Range<usize> {
+    match ELEMENTS.iter().position(|who| who.contains(&name)) {
+        Some(e) => e..e + 1,
+        None => 0..ELEMENTS.len(),
+    }
+}
+
 struct IconLib {
     pts: Vec<(i32, i32)>,
+    /// 先按属性再按大小排，每种属性 ICON_WIDTHS 张
     tpls: Vec<(Vec<f32>, f32)>,
 }
 
@@ -592,7 +668,7 @@ fn icon_lib() -> &'static IconLib {
     static LIB: OnceLock<IconLib> = OnceLock::new();
     LIB.get_or_init(|| {
         let bytes: &[u8] = include_bytes!("icons.bin");
-        assert_eq!(bytes.len(), 6 * 17 * 17);
+        assert_eq!(bytes.len(), ELEMENTS.len() * ICON_WIDTHS * 17 * 17);
         let mut pts = Vec::new();
         let mut idxs = Vec::new();
         for dy in -8..=8i32 {
@@ -620,8 +696,11 @@ fn icon_lib() -> &'static IconLib {
     })
 }
 
-fn icon_score(pq_img: &Gray, cx: i32, cy: i32) -> f32 {
+/// 这个位置有没有 name 的属性圆标。游戏里各属性的圆标大小不一，几种大小都比，取最高分
+fn icon_score(pq_img: &Gray, cx: i32, cy: i32, name: &str) -> f32 {
     let lib = icon_lib();
+    let els = elements_of(name);
+    let tpls = &lib.tpls[els.start * ICON_WIDTHS..els.end * ICON_WIDTHS];
     let n = lib.pts.len() as f32;
     let mut best = -1.0f32;
     let mut patch = vec![0.0f32; lib.pts.len()];
@@ -643,7 +722,7 @@ fn icon_score(pq_img: &Gray, cx: i32, cy: i32) -> f32 {
                 *v -= mean;
                 dd += *v * *v;
             }
-            for (u, uu) in &lib.tpls {
+            for (u, uu) in tpls {
                 let mut du = 0.0f32;
                 for (&d, &uv) in patch.iter().zip(u) {
                     du += d * uv;
@@ -658,13 +737,18 @@ fn icon_score(pq_img: &Gray, cx: i32, cy: i32) -> f32 {
     best
 }
 
-/// 不看脸，直接用 PQ 码图算三个号位的属性圆标分与在场号位（1..=3）
-pub fn on_field_raw(pq_img: &Gray, layout: usize, offset: (i32, i32)) -> (Option<u8>, [f32; 3]) {
+/// 不看脸，直接用 PQ 码图算三个号位的属性圆标分与在场号位（1..=3）。names = 各号位是谁
+pub fn on_field_raw(
+    pq_img: &Gray,
+    layout: usize,
+    offset: (i32, i32),
+    names: Team,
+) -> (Option<u8>, [f32; 3]) {
     let (bx, by) = ICON_CENTER[layout];
     let v = [0, 1, 2].map(|k| {
         let cx = bx + offset.0;
         let cy = by + (SPACING * k as f32).round() as i32 + offset.1;
-        icon_score(pq_img, cx, cy)
+        icon_score(pq_img, cx, cy, names[k])
     });
     let mut s = v;
     s.sort_by(f32::total_cmp);
@@ -689,17 +773,20 @@ fn on_field_duo(
     layout: usize,
     offset: (i32, i32),
     pos: [f32; 2],
+    names: [&str; 2],
 ) -> (Option<u8>, [f32; 3]) {
     let (bx, by) = ICON_CENTER[layout];
     let v0 = icon_score(
         pq_img,
         bx + offset.0,
         by + (SPACING * pos[0]).round() as i32 + offset.1,
+        names[0],
     );
     let v1 = icon_score(
         pq_img,
         bx + offset.0,
         by + (SPACING * pos[1]).round() as i32 + offset.1,
+        names[1],
     );
     let (hi, lo, who_slot) = if v0 >= v1 {
         (v0, v1, 2u8)
@@ -1095,9 +1182,11 @@ impl Matcher {
                 anchor.layout,
                 anchor.offset,
                 [anchor.slots[0].2, anchor.slots[1].2],
+                [anchor.slots[0].0, anchor.slots[1].0],
             )
         } else {
-            on_field_raw(pq_img, anchor.layout, anchor.offset)
+            let names = anchor.slots.map(|s| s.0);
+            on_field_raw(pq_img, anchor.layout, anchor.offset, names)
         };
         (faces, who, scores)
     }
@@ -1617,6 +1706,124 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
+    /// 角色的属性要和 src/axes.js 的角色表一致；头像库里除漂泊者外人人都查得到
+    #[test]
+    fn everyone_has_the_same_element_as_in_the_roster() {
+        let js = include_str!("../../src/axes.js");
+        let ids = ["fusion", "glacio", "electro", "aero", "spectro", "havoc"];
+        let mut total = 0;
+        for (e, id) in ids.iter().enumerate() {
+            let head = format!("\n  {id}: \"");
+            let list = js.split(&head).nth(1).unwrap().split('"').next().unwrap();
+            let mut want: Vec<String> = list
+                .split('|')
+                .filter(|c| !c.starts_with("漂泊者"))
+                .map(|c| {
+                    let is_pinyin = |p: &&str| p.bytes().all(|b| b.is_ascii_lowercase());
+                    c.split(' ').skip(2).filter(is_pinyin).collect()
+                })
+                .collect();
+            let mut got: Vec<String> = ELEMENTS[e].iter().map(|s| s.to_string()).collect();
+            want.sort();
+            got.sort();
+            assert_eq!(got, want, "{id}");
+            total += got.len();
+        }
+        let known = library().iter().filter(|f| person(f.name) != "rover");
+        assert_eq!(known.clone().count(), total);
+        for f in known {
+            assert_eq!(elements_of(f.name).len(), 1, "{}", f.name);
+        }
+    }
+
+    /// 气动没有别的实机样本：老板 2026-12-23 手柄录像里截的卡提希娅、夏空、漂泊者（B-048）
+    #[test]
+    fn knows_on_field_with_real_aero_icons() {
+        let mut total = 0;
+        for f in fs::read_dir(root("_collab/reference/party-aero")).unwrap() {
+            let (pq, srgb) = load_live_pair(&f.unwrap().path());
+            let mut m = Matcher::default();
+            let r = m.read(&srgb);
+            assert_eq!(r.team, Some(["katixiya", "xiakong", "rover"]));
+            let (_, who, scores) = m.field(&srgb, &pq);
+            assert_eq!(who, Some(1), "{scores:?}");
+            assert!(scores[1] >= 0.8 && scores[0] < 0.45, "{scores:?}");
+            total += 1;
+        }
+        assert_eq!(total, 3);
+    }
+
+    /// B-048：游戏里六种属性的圆标大小各不相同，按一种大小做模板时湮灭会认不出，
+    /// 卡夏千只有千咲在场时认得准，永远等不到“换人了”。
+    /// 把各种属性的圆标按 17 到 24.5 像素画到实机图的圆标位上，三个号位轮流在场都要认对
+    #[test]
+    fn on_field_works_for_every_element_at_every_icon_size() {
+        let (bg, _) = load_live_pair(&root("_collab/reference/party-live-pad/none_0_064349.png"));
+        let alpha = |el: &str| -> Vec<f32> {
+            let path = root("src/assets").join(format!("el-{el}.png"));
+            let mut d = png::Decoder::new(std::io::BufReader::new(fs::File::open(path).unwrap()));
+            d.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
+            let mut r = d.read_info().unwrap();
+            let mut buf = vec![0; r.output_buffer_size().unwrap()];
+            let info = r.next_frame(&mut buf).unwrap();
+            assert_eq!((info.width, info.height), (90, 90));
+            let ch = info.color_type.samples();
+            (0..90 * 90)
+                .map(|i| f32::from(buf[i * ch + ch - 1]) / 255.0)
+                .collect()
+        };
+        let art = ["fusion", "glacio", "electro", "aero", "spectro", "havoc"].map(alpha);
+        // 深色圆底上画亮图案；每个点取素材里对应一小块的平均
+        let paint = |img: &mut Gray, slot: usize, el: usize, width: f32| {
+            let (cx, cy) = (107, 105 + (SPACING * slot as f32).round() as i32);
+            let k = 90.0 / width;
+            for dy in -11..=11i32 {
+                for dx in -11..=11i32 {
+                    if dx * dx + dy * dy > 121 {
+                        continue;
+                    }
+                    let mut a = 0.0;
+                    for s in 0..64 {
+                        let (ox, oy) = ((s % 8) as f32 / 8.0 - 0.44, (s / 8) as f32 / 8.0 - 0.44);
+                        let (x, y) = (45.0 + (dx as f32 + ox) * k, 45.0 + (dy as f32 + oy) * k);
+                        if (0.0..90.0).contains(&x) && (0.0..90.0).contains(&y) {
+                            a += art[el][y as usize * 90 + x as usize] / 64.0;
+                        }
+                    }
+                    let at = (cy + dy) as usize * STRIP_W + (cx + dx) as usize;
+                    img.px[at] = 40.0 + 110.0 * a;
+                }
+            }
+        };
+        let teams: [Team; 4] = [
+            ["xiakong", "qianxiao", "katixiya"],
+            ["qianxiao", "daniya", "aimisi"],
+            ["suisui", "qianxiao", "xuanling"],
+            ["lili", "suoming", "xin"],
+        ];
+        let mut wrong = Vec::new();
+        for names in teams {
+            for step in 0..=15 {
+                let width = 17.0 + step as f32 * 0.5;
+                for on in 0..3 {
+                    let mut img = Gray {
+                        w: bg.w,
+                        h: bg.h,
+                        px: bg.px.clone(),
+                    };
+                    for slot in (0..3).filter(|&s| s != on) {
+                        paint(&mut img, slot, elements_of(names[slot]).start, width);
+                    }
+                    let (who, scores) = on_field_raw(&img, 0, (0, 0), names);
+                    if who != Some(on as u8 + 1) {
+                        wrong.push(format!("{names:?} 宽 {width} 在场 {}: {scores:?}", on + 1));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} 处 {wrong:#?}", wrong.len());
+    }
+
     /// 设置面板盖住队伍栏时（none_0_065550），加上“看脸”这道门不出结果；去掉这道门会误报
     #[test]
     fn face_gate_blocks_settings_panel_false_positive() {
@@ -1631,7 +1838,7 @@ mod tests {
         let (pq_set, srgb_set) =
             load_live_pair(&root("_collab/reference/party-live-pad/none_0_065550.png"));
         // 去掉看脸这道门：设置面板上的“100%”会被当成圆标而误报
-        let (raw_who, raw_scores) = on_field_raw(&pq_set, 0, (0, 0));
+        let (raw_who, raw_scores) = on_field_raw(&pq_set, 0, (0, 0), [""; 3]);
         assert!(
             raw_who.is_some(),
             "去掉看脸门时 none_0_065550 必须误报，否则无法证明门有效: {raw_scores:?}"

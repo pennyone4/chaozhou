@@ -16,7 +16,7 @@ use windows::Win32::{
     },
 };
 
-pub const ACTIONS: [&str; 4] = ["show", "next", "prev", "edit"];
+pub const ACTIONS: [&str; 5] = ["show", "cycle", "next", "prev", "edit"];
 const WAKE: u32 = WM_APP + 1;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

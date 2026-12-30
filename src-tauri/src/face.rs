@@ -658,6 +658,23 @@ fn elements_of(name: &str) -> std::ops::Range<usize> {
     }
 }
 
+/// 减掉整块的平均亮度，以及从一边亮到另一边的斜坡：圆标底盘半透明，亮光从背后透出来会盖过图案（B-052）。
+/// 取的点上下左右对称，横竖两个方向可以分开算
+fn level(v: &mut [f32], pts: &[(i32, i32)]) {
+    let (mut sum, mut sx, mut sy, mut xx) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    for (&a, &(x, y)) in v.iter().zip(pts) {
+        let (x, y) = (x as f32, y as f32);
+        sum += a;
+        sx += a * x;
+        sy += a * y;
+        xx += x * x;
+    }
+    let (mean, kx, ky) = (sum / pts.len() as f32, sx / xx, sy / xx);
+    for (a, &(x, y)) in v.iter_mut().zip(pts) {
+        *a -= mean + kx * x as f32 + ky * y as f32;
+    }
+}
+
 struct IconLib {
     pts: Vec<(i32, i32)>,
     /// 先按属性再按大小排，每种属性 ICON_WIDTHS 张
@@ -679,15 +696,13 @@ fn icon_lib() -> &'static IconLib {
                 }
             }
         }
-        let n = pts.len() as f32;
         let tpls = bytes
             .as_chunks::<{ 17 * 17 }>()
             .0
             .iter()
             .map(|raw| {
-                let vals: Vec<f32> = idxs.iter().map(|&i| f32::from(raw[i])).collect();
-                let mean = vals.iter().sum::<f32>() / n;
-                let u: Vec<f32> = vals.into_iter().map(|v| v - mean).collect();
+                let mut u: Vec<f32> = idxs.iter().map(|&i| f32::from(raw[i])).collect();
+                level(&mut u, &pts);
                 let uu = u.iter().map(|v| v * v).sum::<f32>();
                 (u, uu)
             })
@@ -701,7 +716,6 @@ fn icon_score(pq_img: &Gray, cx: i32, cy: i32, name: &str) -> f32 {
     let lib = icon_lib();
     let els = elements_of(name);
     let tpls = &lib.tpls[els.start * ICON_WIDTHS..els.end * ICON_WIDTHS];
-    let n = lib.pts.len() as f32;
     let mut best = -1.0f32;
     let mut patch = vec![0.0f32; lib.pts.len()];
     for dy in -2..=2 {
@@ -710,18 +724,11 @@ fn icon_score(pq_img: &Gray, cx: i32, cy: i32, name: &str) -> f32 {
             if ox - 8 < 0 || ox + 8 >= pq_img.w as i32 || oy - 8 < 0 || oy + 8 >= pq_img.h as i32 {
                 continue;
             }
-            let mut sum = 0.0f32;
             for (dst, &(px, py)) in patch.iter_mut().zip(&lib.pts) {
-                let v = pq_img.px[(oy + py) as usize * pq_img.w + (ox + px) as usize];
-                *dst = v;
-                sum += v;
+                *dst = pq_img.px[(oy + py) as usize * pq_img.w + (ox + px) as usize];
             }
-            let mean = sum / n;
-            let mut dd = 0.0f32;
-            for v in &mut patch {
-                *v -= mean;
-                dd += *v * *v;
-            }
+            level(&mut patch, &lib.pts);
+            let dd = patch.iter().map(|v| v * v).sum::<f32>();
             for (u, uu) in tpls {
                 let mut du = 0.0f32;
                 for (&d, &uv) in patch.iter().zip(u) {
@@ -1751,6 +1758,23 @@ mod tests {
             total += 1;
         }
         assert_eq!(total, 3);
+    }
+
+    /// B-052：亮光从圆标背后透出来，圆标糊掉，深塔录像里截的两张都是 1 号在场
+    #[test]
+    fn knows_on_field_with_bright_light_behind_icons() {
+        let mut total = 0;
+        for f in fs::read_dir(root("_collab/reference/party-bright")).unwrap() {
+            let path = f.unwrap().path();
+            let (pq, srgb) = load_live_pair(&path);
+            let mut m = Matcher::default();
+            let r = m.read(&srgb);
+            assert_eq!(r.team, Some(["katixiya", "xiakong", "rover"]), "{path:?}");
+            let (_, who, scores) = m.field(&srgb, &pq);
+            assert_eq!(who, Some(1), "{path:?} {scores:?}");
+            total += 1;
+        }
+        assert_eq!(total, 2);
     }
 
     /// B-048：游戏里六种属性的圆标大小各不相同，按一种大小做模板时湮灭会认不出，

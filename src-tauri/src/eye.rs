@@ -60,6 +60,8 @@ const DRIFT_PART: f32 = 0.15;
 const DRIFT_FLAT: f32 = 10.0;
 const DRIFT: f32 = 1.5;
 const DRIFT1: f32 = 1.8;
+/// 一拍黑都没看到时，回来后这么久以内看清是换了人，才当成重开（B-053）
+const SWAP_WAIT: Duration = Duration::from_secs(1);
 
 /// 按号位排的认队结果：三人长度 3（没认出的是 None），双人长度 2，单人长度 1（均无 None）
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -272,7 +274,6 @@ impl Still {
 
 struct GapTrack {
     at: Duration,
-    prev_confirmed_at: Option<Duration>,
     run: u32,
     black: u32,
     hold: Still,
@@ -296,6 +297,10 @@ struct Watcher {
     confirmed: Option<u8>,
     /// 上一次确定的游戏内时刻（第一次、消失过、切出过游戏置 None）
     confirmed_at: Option<Duration>,
+    /// 队伍栏消失前的那个时刻：回来还是同一个人就接着算，放大招的动画也算站场（B-051）
+    carry: Option<Duration>,
+    /// 一拍黑都没看到、但画面定住够久：等看清是不是换了人再定。回来的时刻、当时的读数（B-053）
+    maybe: Option<(Duration, GapReport)>,
 }
 
 impl Default for Watcher {
@@ -309,6 +314,8 @@ impl Default for Watcher {
             settled: None,
             confirmed: None,
             confirmed_at: None,
+            carry: None,
+            maybe: None,
         }
     }
 }
@@ -339,8 +346,9 @@ impl Watcher {
                     .map(|t0| gt.saturating_sub(t0).as_secs_f32());
                 // 还是同一个人、中间没断过，只是重报：站场从原来那一刻接着算
                 if moved || self.confirmed_at.is_none() {
-                    self.confirmed_at = Some(gt);
+                    self.confirmed_at = self.carry.filter(|_| !moved).or(Some(gt));
                 }
+                self.carry = None;
                 self.confirmed = Some(s);
                 self.settled = Some(s);
                 return Some(FieldInfo { slot: s, moved, dt });
@@ -349,6 +357,22 @@ impl Watcher {
             self.cand = Some(s);
         }
         None
+    }
+
+    /// 看清场上是谁了：和消失前不是同一个人，刚才那次就是重开。开菜单再关掉不会换人
+    fn settle_maybe(&mut self, out: &mut TickOut, gt: Duration) {
+        let Some((at, mut rep)) = self.maybe else {
+            return;
+        };
+        if gt.saturating_sub(at) > SWAP_WAIT {
+            self.maybe = None;
+        } else if let Some(f) = out.field {
+            self.maybe = None;
+            if f.moved {
+                rep.kind = Some(GapKind::Restart);
+                out.gap = Some(rep);
+            }
+        }
     }
 
     fn tick(
@@ -365,12 +389,12 @@ impl Watcher {
 
         if self.gap.is_none() {
             if faces == 0 {
-                let prev_confirmed_at = self.confirmed_at.take();
+                self.carry = self.confirmed_at.take().or(self.carry);
+                self.maybe = None;
                 self.cand = None;
                 self.settled = None;
                 self.gap = Some(GapTrack {
                     at: gt,
-                    prev_confirmed_at,
                     run: 0,
                     black: 0,
                     hold: Still::default(),
@@ -393,6 +417,7 @@ impl Watcher {
                 out.field = self.confirm(slot, gt);
                 out.can_boost = first_change && out.field.is_none();
                 out.settled_ok = out.field.is_some() || still_settled;
+                self.settle_maybe(&mut out, gt);
                 return out;
             }
         }
@@ -440,17 +465,24 @@ impl Watcher {
             } else {
                 None
             };
-            out.gap = Some(GapReport {
+            let rep = GapReport {
                 kind,
                 gone,
                 black: g.black,
                 hold,
                 drift,
                 stall: g.stall,
-            });
+            };
+            out.gap = Some(rep);
+            if kind == Some(GapKind::Restart) {
+                self.carry = None;
+            }
+            let still = hold >= HOLD1 - 1e-5 || drift >= DRIFT1 - 1e-5;
+            self.maybe = (g.black == 0 && still).then_some((gt, rep));
             self.confirmed_at = None;
             self.settled = None;
             out.field = self.confirm(slot, gt);
+            self.settle_maybe(&mut out, gt);
             return out;
         }
 
@@ -484,6 +516,8 @@ impl Watcher {
         self.cand = None;
         self.settled = None;
         self.confirmed_at = None;
+        self.carry = None;
+        self.maybe = None;
     }
 
     /// 换队或清队：所有状态归零
@@ -494,6 +528,8 @@ impl Watcher {
         self.settled = None;
         self.confirmed = None;
         self.confirmed_at = None;
+        self.carry = None;
+        self.maybe = None;
     }
 
     /// 报过队伍后（哪怕仍是同一队，如“没认出→认回原队”），下一次确定要重报一次在场号位（moved 按原规则算）
@@ -507,8 +543,8 @@ impl Watcher {
 
     /// 刚消失时提前整队识别发现是同一队（如键鼠/手柄切换挪位），不是真消失
     fn cancel_gap(&mut self) {
-        if let Some(g) = self.gap.take() {
-            self.confirmed_at = g.prev_confirmed_at;
+        if self.gap.take().is_some() {
+            self.confirmed_at = self.carry.take();
         }
     }
 }
@@ -2174,7 +2210,7 @@ mod tests {
     }
 
     /// party-gap/ 五段录像样本，按 gap-rule.py 的三种交图方式各换 3 个起始时刻（共 45 项）。
-    /// matrix 两段的加载图一直在动（B-045）
+    /// matrix 两段的加载图一直在动（B-045）。各再分回来还是同一个人、换了人两种（B-053，共 90 项）
     #[test]
     fn gap_rule_matches_party_gap_recordings() {
         for name in ["ult", "retry", "reenter", "matrix-retry", "matrix-reenter"] {
@@ -2220,15 +2256,20 @@ mod tests {
                 out
             };
 
+            let gone = faces.iter().position(|&f| f == 0).unwrap();
             let mut failures = Vec::new();
-            for (keep, how) in [
-                (None, "黑屏全交"),
-                (Some(1usize), "每段黑屏只交一张"),
-                (Some(0usize), "黑屏一张没交"),
+            for (keep, how, swapped) in [
+                (None, "黑屏全交", false),
+                (Some(1usize), "每段黑屏只交一张", false),
+                (Some(0usize), "黑屏一张没交", false),
+                (None, "黑屏全交、换了人", true),
+                (Some(1), "每段黑屏只交一张、换了人", true),
+                (Some(0), "黑屏一张没交、换了人", true),
             ] {
+                let before = if swapped { 3 } else { 1 };
                 let wants = if name == "ult" {
                     vec![None, Some(GapKind::Suspect)]
-                } else if keep == Some(0) {
+                } else if keep == Some(0) && !swapped {
                     vec![Some(GapKind::Suspect)]
                 } else {
                     vec![Some(GapKind::Restart)]
@@ -2254,8 +2295,13 @@ mod tests {
                     let mut w = Watcher::default();
                     let mut reports = Vec::new();
                     for (t, idx) in ticks {
+                        let slot = match faces[idx] {
+                            0 | 1 => None,
+                            _ if idx < gone => Some(before),
+                            _ => Some(1),
+                        };
                         let out =
-                            w.tick(faces[idx], None, tops[idx], || cut(idx), after(t), || false);
+                            w.tick(faces[idx], slot, tops[idx], || cut(idx), after(t), || false);
                         if let Some(rep) = out.gap {
                             reports.push(rep);
                         }
@@ -2493,6 +2539,121 @@ mod tests {
             None,
             "切出游戏造成的间隔不算断档"
         );
+    }
+
+    /// 按 (几张脸, 号位, 画面, 拍数) 每 0.1 秒喂一拍，记下每拍报了什么
+    fn play(w: &mut Watcher, parts: &[(usize, Option<u8>, Vec<f32>, usize)]) -> Vec<TickOut> {
+        let mut outs = Vec::new();
+        for (faces, slot, cell, n) in parts {
+            for _ in 0..*n {
+                let t = after(outs.len() as f32 * 0.1);
+                let top = if *faces == 0 && cell[0] < DARK {
+                    5.0
+                } else {
+                    150.0
+                };
+                outs.push(w.tick(*faces, *slot, top, || cell.clone(), t, || false));
+            }
+        }
+        outs
+    }
+
+    /// B-051：放大招时队伍栏消失，回来还是同一个人，站场要接着消失前的算；
+    /// 只算动画后那一点会被当成临时切人，退回这个人的上一段
+    #[test]
+    fn stay_carries_over_an_ultimate_animation() {
+        let on = |s: u8, n: usize| (3, Some(s), pattern_cell(0), n);
+        let moving = |n: usize| -> Vec<(usize, Option<u8>, Vec<f32>, usize)> {
+            (0..n).map(|i| (0, None, pattern_cell(i + 1), 1)).collect()
+        };
+        let last_dt = |outs: &[TickOut]| outs.iter().rev().find_map(|o| o.field).unwrap();
+
+        // 在场 5 秒、动画 3 秒、回来 0.5 秒后切走：约 8.5 秒
+        let mut parts = vec![on(1, 50)];
+        parts.extend(moving(30));
+        parts.extend([on(1, 5), on(2, 2)]);
+        let outs = play(&mut Watcher::default(), &parts);
+        let f = last_dt(&outs);
+        assert!(f.slot == 2 && f.moved, "{f:?}");
+        assert!((f.dt.unwrap() - 8.5).abs() < 0.11, "动画也算站场 {f:?}");
+
+        // 连放两次动画，中间没来得及看清是谁：照样接着算
+        let mut parts = vec![on(1, 50)];
+        parts.extend(moving(10));
+        parts.push((3, None, pattern_cell(0), 3));
+        parts.extend(moving(10));
+        parts.extend([on(1, 5), on(2, 2)]);
+        let f = last_dt(&play(&mut Watcher::default(), &parts));
+        assert!((f.dt.unwrap() - 7.8).abs() < 0.11, "两次动画 {f:?}");
+
+        // 回来换了人：新上场的人从头算
+        let mut parts = vec![on(1, 50)];
+        parts.extend(moving(30));
+        parts.extend([on(2, 10), on(3, 2)]);
+        let f = last_dt(&play(&mut Watcher::default(), &parts));
+        assert!(
+            f.slot == 3 && (f.dt.unwrap() - 0.9).abs() < 0.21,
+            "换了人 {f:?}"
+        );
+
+        // 判了重开：同一个人也从头算
+        let parts = [
+            on(1, 50),
+            (0, None, flat_cell(5.0), 3),
+            (0, None, pattern_cell(99), 25),
+            on(1, 10),
+            on(2, 2),
+        ];
+        let outs = play(&mut Watcher::default(), &parts);
+        assert!(outs
+            .iter()
+            .any(|o| o.gap.is_some_and(|g| g.kind == Some(GapKind::Restart))));
+        let f = last_dt(&outs);
+        assert!((f.dt.unwrap() - 0.9).abs() < 0.21, "重开 {f:?}");
+
+        // 切出过游戏：不接着算
+        let mut w = Watcher::default();
+        play(&mut w, &[on(1, 50), (0, None, pattern_cell(1), 1)]);
+        w.away();
+        let outs = play(&mut w, &[on(1, 10), on(2, 2)]);
+        assert!(last_dt(&outs).dt.is_none_or(|d| d < 1.2), "切出过游戏");
+    }
+
+    /// B-053：一拍黑都没看到，但画面定住够久、回来又换了人，就是重开。没换人和开菜单分不开，照旧
+    #[test]
+    fn still_picture_and_someone_else_back_is_a_restart() {
+        let on = |s: Option<u8>, n: usize| (3, s, pattern_cell(0), n);
+        let still = |n: usize| (0, None, pattern_cell(99), n);
+        let kinds = |parts: &[(usize, Option<u8>, Vec<f32>, usize)]| -> Vec<Option<GapKind>> {
+            let outs = play(&mut Watcher::default(), parts);
+            for o in &outs {
+                if o.gap.is_some_and(|g| g.kind == Some(GapKind::Restart)) {
+                    assert!(o.field.is_some_and(|f| f.moved && f.dt.is_none()), "{o:?}");
+                }
+            }
+            outs.iter().filter_map(|o| o.gap).map(|g| g.kind).collect()
+        };
+        let restart = Some(GapKind::Restart);
+        assert_eq!(
+            kinds(&[on(Some(3), 9), still(26), on(Some(1), 5)]),
+            [restart]
+        );
+        // 回来后过几拍才看清是谁：先照旧规则说，看清了再报重开
+        let late = |n: usize| kinds(&[on(Some(3), 9), still(26), on(None, n), on(Some(1), 5)]);
+        assert_eq!(late(4), [None, restart]);
+        assert_eq!(late(20), [None], "隔太久，是后来自己切的");
+        // 开菜单 3 秒再关掉，人没换；之后再切人也不算
+        assert_eq!(
+            kinds(&[on(Some(3), 9), still(30), on(Some(3), 4), on(Some(1), 5)]),
+            [None]
+        );
+        // 定住不够久
+        assert_eq!(kinds(&[on(Some(3), 9), still(14), on(Some(1), 5)]), [None]);
+        // 动画一直在动，放完就换人
+        let mut parts = vec![on(Some(3), 9)];
+        parts.extend((0..30).map(|i| (0, None, pattern_cell(i + 1), 1)));
+        parts.push(on(Some(1), 5));
+        assert_eq!(kinds(&parts), [None]);
     }
 
     /// 闪回 0.07 秒：带节奏器模拟任何起始时刻都只算一次消失、不误补看

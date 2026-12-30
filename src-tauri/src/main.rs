@@ -1539,6 +1539,21 @@ async fn update_check(
     Ok(result)
 }
 
+fn home_exe(store: &store::Store) -> Option<PathBuf> {
+    store
+        .doc
+        .get(standby::HOME_KEY)
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+}
+
+/// 记住桌面程序在哪，后台副本更新时要换的是它（B-050）。副本自己不记；存档只读时记不了，不打扰用户
+fn remember_home(store: &mut store::Store, exe: &Path) {
+    if !standby::same_path(exe, &standby::copy_path()) {
+        let _ = store.put(standby::HOME_KEY, json!(exe.to_string_lossy()));
+    }
+}
+
 #[tauri::command]
 async fn update_download_app(
     app: AppHandle,
@@ -1553,14 +1568,21 @@ async fn update_download_app(
     let data_dir = st.data_dir.clone();
     let updater = st.updater.clone();
     let current_exe = std::env::current_exe().map_err(|e| format!("无法定位当前程序（{e}）"))?;
+    let home = home_exe(&st.store.lock().unwrap());
+    let target =
+        standby::update_target(&current_exe, &standby::copy_path(), home.as_deref(), |p| {
+            install::app_version(p).is_some()
+        });
+    // 换的是桌面那份时，副本正在跑、写不进去，由新版重开后自己同步
+    let sync_now = standby_on && target == current_exe;
     let is_test_mode = std::env::var_os("CZ_DATA").is_some();
     let app_for_ev = app.clone();
     let outcome = tauri::async_runtime::spawn_blocking(move || {
         updater.download_and_stage_app(
             chosen_route,
             &data_dir,
-            &current_exe,
-            standby_on,
+            &target,
+            sync_now,
             !is_test_mode,
             move |ev| {
                 let _ = app_for_ev.emit("update-progress", ev);
@@ -1599,7 +1621,13 @@ fn set_standby(app: AppHandle, st: State<App>, on: bool) -> Result<(), String> {
     } else {
         standby::disable()?;
     }
-    st.store.lock().unwrap().put("standby", json!(on))?;
+    {
+        let mut store = st.store.lock().unwrap();
+        store.put("standby", json!(on))?;
+        if let (true, Ok(exe)) = (on, std::env::current_exe()) {
+            remember_home(&mut store, &exe);
+        }
+    }
     st.standby.store(on, SeqCst);
     if on {
         install_tray(&app);
@@ -1650,8 +1678,28 @@ fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             let cur = std::env::current_exe().unwrap_or_default();
-            match standby::decide_second_instance(&cur, &args, &cwd) {
+            let is_older = |p: &Path| {
+                install::app_version(p)
+                    .is_some_and(|v| install::compare_semver(&v, env!("CARGO_PKG_VERSION")).is_lt())
+            };
+            match standby::decide_second_instance(&cur, &args, &cwd, is_older) {
                 standby::InstanceAction::OpenMain => ensure_main(app),
+                standby::InstanceAction::OpenSame(exe) => {
+                    if let Some(st) = app.try_state::<App>() {
+                        remember_home(&mut st.store.lock().unwrap(), &exe);
+                    }
+                    ensure_main(app);
+                }
+                standby::InstanceAction::OpenNewer(exe) => {
+                    // 可能是用户特意留的旧版：已经记着一份还在的桌面程序，就不改记它
+                    if let Some(st) = app.try_state::<App>() {
+                        let mut store = st.store.lock().unwrap();
+                        if !home_exe(&store).is_some_and(|h| h.is_file()) {
+                            remember_home(&mut store, &exe);
+                        }
+                    }
+                    ensure_main(app);
+                }
                 standby::InstanceAction::YieldTo { exe, args, cwd } => {
                     begin_exit(app, Some((exe, args, cwd)));
                 }
@@ -1730,6 +1778,9 @@ fn main() {
                 .and_then(Value::as_bool)
                 .unwrap_or(false)
                 || start_standby;
+            if let (true, Ok(exe)) = (standby_on, std::env::current_exe()) {
+                remember_home(&mut store, &exe);
+            }
             let c = h.clone();
             let plug = Arc::new(Mutex::new(plug::Plug::create()));
             let eye = eye::Eye::start(dir.clone(), plug.clone(), move |ev| match ev {

@@ -1110,6 +1110,12 @@ fn query_version_string(buf: &[u8], subblock: &str) -> Option<String> {
     }
 }
 
+/// 潮轴程序文件自带的版本号；不是潮轴或读不出来返回 None
+pub fn app_version(path: &Path) -> Option<String> {
+    let info = read_pe_version_info(path);
+    (info.product_name == "潮轴" && !info.file_version.is_empty()).then_some(info.file_version)
+}
+
 fn read_pe_version_info(path: &Path) -> FileVersionInfo {
     let wide_path = to_wide_null(&path.to_string_lossy());
     let mut handle: u32 = 0;

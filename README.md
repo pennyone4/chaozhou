@@ -5,7 +5,7 @@
 <h1 align="center">潮轴（ChaoZhou）</h1>
 
 <p align="center">
-  《鸣潮》输出轴动态提词器 · Windows 10 / 11 单文件免安装（当前版本 <code>1.0.2</code>）
+  《鸣潮》输出轴动态提词器 · Windows 10 / 11 单文件免安装（当前版本 <code>1.0.3</code>）
 </p>
 
 <p align="center">

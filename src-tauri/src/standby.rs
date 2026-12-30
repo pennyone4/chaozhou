@@ -321,10 +321,33 @@ pub fn sync_copy_if_needed() {
 
 /* ---------- 单实例让位（第 3 节） ---------- */
 
+/// 存档里记桌面程序位置的键（B-050）
+pub const HOME_KEY: &str = "home_exe";
+
+/// 更新该换哪一份：从后台副本里更新时换桌面那份，它重开后会自己同步副本；
+/// 没记过、文件不在了或不是潮轴，就照旧换正在跑的这份
+pub fn update_target(
+    current: &Path,
+    copy: &Path,
+    home: Option<&Path>,
+    is_app: impl Fn(&Path) -> bool,
+) -> PathBuf {
+    match home {
+        Some(h) if same_path(current, copy) && !same_path(h, copy) && h.is_file() && is_app(h) => {
+            h.to_path_buf()
+        }
+        _ => current.to_path_buf(),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InstanceAction {
-    /// 内容一样：直接打开工作台
+    /// 找不到或读不了双击的那个文件：直接打开工作台
     OpenMain,
+    /// 内容一样：直接打开工作台，双击的就是桌面程序
+    OpenSame(PathBuf),
+    /// 双击的比正在跑的旧：打开正在跑的新版，不让位（B-050）
+    OpenNewer(PathBuf),
     /// 内容不一样：旧的让位，启动新的那份并退出
     YieldTo {
         exe: PathBuf,
@@ -334,7 +357,12 @@ pub enum InstanceAction {
 }
 
 /// 判定第二个实例来了该打开工作台还是旧的让位
-pub fn decide_second_instance(current_exe: &Path, args: &[String], cwd: &str) -> InstanceAction {
+pub fn decide_second_instance(
+    current_exe: &Path,
+    args: &[String],
+    cwd: &str,
+    is_older: impl Fn(&Path) -> bool,
+) -> InstanceAction {
     let Some(first) = args.first().filter(|s| !s.is_empty()) else {
         return InstanceAction::OpenMain;
     };
@@ -349,7 +377,8 @@ pub fn decide_second_instance(current_exe: &Path, args: &[String], cwd: &str) ->
         return InstanceAction::OpenMain;
     }
     match same_file(current_exe, &candidate) {
-        Ok(true) => InstanceAction::OpenMain,
+        Ok(true) => InstanceAction::OpenSame(candidate),
+        Ok(false) if is_older(&candidate) => InstanceAction::OpenNewer(candidate),
         Ok(false) => {
             let forward: Vec<String> = args
                 .iter()
@@ -553,15 +582,26 @@ mod tests {
         let cwd = dir.to_string_lossy().into_owned();
         // 内容一样 -> 打开工作台
         assert_eq!(
-            decide_second_instance(&a, &["same.exe".into()], &cwd),
+            decide_second_instance(&a, &["same.exe".into()], &cwd, |_| true),
+            InstanceAction::OpenSame(b.clone())
+        );
+        // 文件不在 -> 只打开工作台
+        assert_eq!(
+            decide_second_instance(&a, &["gone.exe".into()], &cwd, |_| true),
             InstanceAction::OpenMain
+        );
+        // 双击的更旧 -> 不让位（B-050）
+        assert_eq!(
+            decide_second_instance(&a, &["new.exe".into()], &cwd, |p| p == c),
+            InstanceAction::OpenNewer(c.clone())
         );
         // 内容不一样 + 相对路径 -> 拼上 cwd 后让位
         assert_eq!(
             decide_second_instance(
                 &a,
                 &["new.exe".into(), "--standby".into(), WAIT_YIELD_ARG.into()],
-                &cwd
+                &cwd,
+                |_| false
             ),
             InstanceAction::YieldTo {
                 exe: c.clone(),
@@ -570,6 +610,26 @@ mod tests {
             }
         );
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// B-050：副本里更新要换桌面那份；其余情况换正在跑的这份
+    #[test]
+    fn update_from_the_copy_replaces_the_desktop_exe() {
+        let dir = std::env::temp_dir().join(format!("cz-target-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let [copy, home, gone] = ["copy.exe", "home.exe", "gone.exe"].map(|n| dir.join(n));
+        fs::write(&copy, b"MZ").unwrap();
+        fs::write(&home, b"MZ").unwrap();
+        let pick =
+            |cur: &Path, h: Option<&Path>, ours: bool| update_target(cur, &copy, h, |_| ours);
+        assert_eq!(pick(&copy, Some(&home), true), home);
+        assert_eq!(pick(&copy, None, true), copy, "没记过");
+        assert_eq!(pick(&copy, Some(&gone), true), copy, "文件不在了");
+        assert_eq!(pick(&copy, Some(&home), false), copy, "已经不是潮轴");
+        assert_eq!(pick(&copy, Some(&copy), true), copy);
+        let other = dir.join("other.exe");
+        assert_eq!(pick(&other, Some(&home), true), other, "不是副本就换自己");
         let _ = fs::remove_dir_all(&dir);
     }
 

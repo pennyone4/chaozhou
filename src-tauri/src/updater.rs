@@ -56,6 +56,7 @@ const RECEIVE_TIMEOUT_MS: i32 = 25_000;
 const PROGRESS_MIN_INTERVAL: Duration = Duration::from_millis(80);
 const STANDBY_SYNC_RETRY_INTERVAL: Duration = Duration::from_millis(500);
 const STANDBY_SYNC_RETRY_LIMIT: Duration = Duration::from_secs(5);
+pub const OLD_BACKUP_RETRY_LIMIT: Duration = Duration::from_secs(5);
 
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -759,6 +760,32 @@ fn spawn_update_script(
             )
         })?;
     Ok(())
+}
+
+/// 与替换脚本里的 `%TARGET%.old` 同名：完整文件名后面加 .old，不是换扩展名
+fn old_backup_path(exe: &Path) -> PathBuf {
+    let mut name = exe.as_os_str().to_owned();
+    name.push(".old");
+    PathBuf::from(name)
+}
+
+/// 新版工作台已经打开，旧版备份用不上了：只删程序旁同名那一个普通文件，删不掉就留到下次（ADR-041）。
+/// 刚换下来的旧程序常被杀毒软件占住片刻，所以在 `limit` 内重试；返回是否真的删了
+pub fn remove_old_backup(exe: &Path, limit: Duration) -> bool {
+    let old = old_backup_path(exe);
+    let start = Instant::now();
+    loop {
+        if !fs::symlink_metadata(&old).is_ok_and(|m| m.is_file()) {
+            return false;
+        }
+        if fs::remove_file(&old).is_ok() {
+            return true;
+        }
+        if start.elapsed() >= limit {
+            return false;
+        }
+        std::thread::sleep(STANDBY_SYNC_RETRY_INTERVAL);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1535,6 +1562,52 @@ mod tests {
             !tmp.0.join("回滚测试.exe.old").exists(),
             "回滚后 .old 已被 move 还原回目标 exe"
         );
+    }
+
+    /// ADR-041：新版打开后清掉旧版备份，只碰同名那一个，删不掉不报错
+    #[test]
+    fn old_backup_is_removed_only_beside_the_exe() {
+        let tmp = TempDir::new("old-backup-中文");
+        let exe = tmp.0.join("潮轴.exe");
+        let old = tmp.0.join("潮轴.exe.old");
+        let others = ["潮轴.old", "别的.exe.old", "潮轴.exe.old.bak"].map(|n| tmp.0.join(n));
+        for p in others.iter().chain([&exe, &old]) {
+            fs::write(p, b"MZ").unwrap();
+        }
+        assert!(remove_old_backup(&exe, Duration::ZERO));
+        assert!(!old.exists());
+        assert!(exe.exists() && others.iter().all(|p| p.exists()));
+        assert!(
+            !remove_old_backup(&exe, Duration::ZERO),
+            "没有备份就什么也不做"
+        );
+
+        // 被别的程序占着：到时间就放弃；中途松开就删掉
+        fs::write(&old, b"MZ").unwrap();
+        let hold = || {
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&old)
+                .unwrap()
+        };
+        let held = hold();
+        assert!(!remove_old_backup(&exe, Duration::ZERO));
+        assert!(old.exists());
+        drop(held);
+        let held = hold();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(held);
+        });
+        assert!(remove_old_backup(&exe, STANDBY_SYNC_RETRY_LIMIT));
+        release.join().unwrap();
+        assert!(!old.exists());
+
+        // 同名文件夹不是我们留下的，不碰
+        fs::create_dir(&old).unwrap();
+        assert!(!remove_old_backup(&exe, Duration::ZERO));
+        assert!(old.is_dir());
     }
 
     /// B-021：Windows 用户名带空格、& 或百分号时，替换脚本也必须真的跑起来

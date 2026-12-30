@@ -1584,6 +1584,12 @@ fn update_cancel(st: State<App>) {
 fn ready(app: AppHandle, win: WebviewWindow) {
     let _ = win.show();
     activate(raw(&app, win.label()));
+    // 走到这里说明这一版确实打得开，更新时留的旧版备份可以清掉了
+    std::thread::spawn(|| {
+        if let Ok(exe) = std::env::current_exe() {
+            updater::remove_old_backup(&exe, updater::OLD_BACKUP_RETRY_LIMIT);
+        }
+    });
 }
 
 #[tauri::command]

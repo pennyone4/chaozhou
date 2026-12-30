@@ -97,7 +97,10 @@ async function page(which){
 }
 
 if (py("others") !== "0"){ console.log("有别的虚幻引擎游戏开着，先不测，免得碰到它。关掉游戏再来。"); process.exit(2); }
-const began = Date.now(), app = spawn(process.env.CZ_EXE || path.join(root, "src-tauri/target/debug/chaozhou.exe"), {env, stdio:"ignore"});
+// ADR-041：假装刚更新完，程序旁边留着旧版备份
+const appExe = process.env.CZ_EXE || path.join(root, "src-tauri/target/debug/chaozhou.exe"), oldExe = appExe + ".old", oldBak = oldExe + ".bak";
+for (const f of [oldExe, oldBak]) fs.writeFileSync(f, "MZ");
+const began = Date.now(), app = spawn(appExe, {env, stdio:"ignore"});
 const readCardProcs = () => {
   const ps = String.raw`[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter 'ParentProcessId = ${app.pid}' -ErrorAction Stop | Where-Object { $_.CommandLine -match '(?:^|\s)--read-card(?:\s|$)' } | ForEach-Object { "$($_.ProcessId):$($_.Name)" }`;
   return execFileSync("powershell", ["-NoProfile", "-Command", ps], {encoding:"utf8"}).trim().split(/\r?\n/).filter(Boolean);
@@ -126,6 +129,9 @@ try {
   const w = await page("workbench.html"), o = await page("overlay.html"); await sleep(1300);
   const load = () => w.call("load"), until = async (f, ms) => { const end = Date.now() + ms; while (Date.now() < end){ checkGame(); if (await f()) return true; await sleep(100); } checkGame(); return false; };
   const cur = () => o.ev(`document.querySelector(".ln.cur").innerText.replace(/\\s+/g, " ")`), doc = async () => (await load()).doc, text = s => w.ev(`document.querySelector(${JSON.stringify(s)}).innerText.replace(/\\s+/g, " ").trim()`), act = async n => { await w.call("act", {name:n}); await sleep(380); };
+
+  const oldGone = await until(() => !fs.existsSync(oldExe), 6000), bakKept = fs.existsSync(oldBak); fs.rmSync(oldBak, {force:true});
+  ok("ADR-041 工作台打开后自动删掉旧版备份，旁边别的文件不动", oldGone && bakKept && fs.existsSync(appExe), `备份已删=${oldGone} 其他文件还在=${bakKept}`);
 
   const caretState = () => w.ev(`(() => {
     const caret = document.querySelector(".caret");

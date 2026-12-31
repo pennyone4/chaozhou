@@ -297,7 +297,7 @@ function bindFt(){ $("#imp").onclick = openImp; $("#blank").onclick = () => { ma
 let activeView = "vEdit", plgLoaded = false;
 let plgScan = {games:[], active_dir:null, active_source:null, report:null, error:""}, plgBusy = false, plgErr = "", plgNote = "";
 let confirmOp = "", confirmTimer = 0, cleanRsCfg = false, cleanAppCfg = false;
-let updInfo = {app_version:boot.appVersion || "1.0.4", rev:boot.rev || "", route:"gitee", auto_check:true, last_checked_at:null};
+let updInfo = {app_version:boot.appVersion || "1.0.5", rev:boot.rev || "", route:"gitee", auto_check:true, last_checked_at:null};
 let updCfg = {route:"gitee", auto_check:true, last_checked_at:null};
 let updCheck = null, updChecking = false, updCheckGen = 0, updErr = "", appStaged = null, updBootTimer = 0;
 let dlTarget = "", dlRoute = "", dlDone = 0, dlTotal = 0, dlPct = 0, dlCancelled = false;
@@ -506,7 +506,7 @@ function drawPlg(){
       <div class="srow"><span class="sk">ReShade</span><span class="sv">${plgReshadeText(r?.reshade)}${rsSub}</span><span class="sa"><button class="lk" id="plgRescanRow"${anyBusy ? " disabled" : ""}>重新检测</button></span></div>
     </div>`;
 
-  const appVer = cleanVer(updInfo.app_version || boot.appVersion || "1.0.4");
+  const appVer = cleanVer(updInfo.app_version || boot.appVersion || "1.0.5");
   const revTitle = shortRev(updInfo.rev || boot.rev);
   let verStCls = "ver-st", verStTxt = "", railBody = "";
 

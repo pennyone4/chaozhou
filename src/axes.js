@@ -628,6 +628,11 @@ const rowOf = (ax, n) => n < ax.open.length ? n : ax.open.length + (ax.loop.leng
    站场时间明显不够打完这一段，就更像临时切走。后面的切人会自动把错的可能淘汰掉。 */
 const COST = {skip:2, away:2.6, back:.4, early:3.2, perHit:.3};
 const hits = g => g.a.reduce((n, t) => n + (t === "|" ? 0 : /^A+$/.test(t) ? t.length : /×(\d+)/.test(t) ? +t.match(/×(\d+)/)[1] : /^长/.test(t) ? 3 : 1), 0);
+/* 同一个人连着写的几段算一次上场：中间不切人，外面看不出打到哪一段（B-056）。最多数一整套轴，免得循环里只有一个人时数不完 */
+const lastOf = (ax, p) => { const c = segAt(ax, p).c, end = p + segCount(ax); while (p < end && segAt(ax, p + 1)?.c === c) p++; return p; };
+const stintHits = (ax, p) => { const c = segAt(ax, p).c, end = lastOf(ax, p); let n = 0; while (p > 0 && end - p < segCount(ax) && segAt(ax, p - 1).c === c) p--; for (; p <= end; p++) n += hits(segAt(ax, p)); return n; };
+/* 往后三次上场各从第几段开始 */
+const nexts = (ax, p) => { const out = []; while (out.length < 3){ const c = segAt(ax, p).c, q = lastOf(ax, p) + 1, g = segAt(ax, q); if (!g || g.c === c) break; out.push(p = q); } return out; };
 class Tracker {
   constructor(ax, n = 0){ this.ax = ax; this.set(n); }
   set(n){ this.st = new Map([[n + ",0", {v:0, t:0}]]); this.n = n; }
@@ -636,10 +641,10 @@ class Tracker {
     const nx = new Map(), ax = this.ax, put = (p, off, v, t) => { const k = p + "," + off, o = nx.get(k); if (!o || v < o.v) nx.set(k, {v, t}); };
     for (const [k, s] of this.st){
       const [p, off] = k.split(",").map(Number), g = segAt(ax, p); if (!g) continue;
-      const stay = s.t + (off || dt === null ? 0 : dt), need = hits(g) * COST.perHit;
+      const stay = s.t + (off || dt === null ? 0 : dt), need = stintHits(ax, p) * COST.perHit;
       const early = dt === null || need <= 0 ? 0 : COST.early * Math.max(0, 1 - stay / need), base = s.v + (off ? COST.back : 0);
       if (off && g.c === c) put(p, 0, base, stay);
-      for (let j = 1; j <= 3; j++) if (segAt(ax, p + j)?.c === c) put(p + j, 0, base + early + (j - 1) * COST.skip, 0);
+      nexts(ax, p).forEach((q, j) => { if (segAt(ax, q).c === c) put(q, 0, base + early + j * COST.skip, 0); });
       if (g.c !== c) put(p, 1, s.v + COST.away, stay);
     }
     if (!nx.size) return this.n;
@@ -668,15 +673,15 @@ class Follow extends Tracker {
     for (const [k, s] of this.st){
       if (k === READY){
         if (segAt(ax, 0).c === c){ put(0, 0, s.v, 0); continue; }
-        put(-1, 0, s.v + WAIT, 0); for (let j = 1; j <= 3; j++) if (segAt(ax, j)?.c === c) put(j, 0, s.v + j * COST.skip, 0);
+        put(-1, 0, s.v + WAIT, 0); nexts(ax, 0).forEach((q, j) => { if (segAt(ax, q).c === c) put(q, 0, s.v + (j + 1) * COST.skip, 0); });
         continue;
       }
       /* 以下和 Tracker.see 一字不差 */
       const [p, off] = k.split(",").map(Number), g = segAt(ax, p); if (!g) continue;
-      const stay = s.t + (off || dt === null ? 0 : dt), need = hits(g) * COST.perHit;
+      const stay = s.t + (off || dt === null ? 0 : dt), need = stintHits(ax, p) * COST.perHit;
       const early = dt === null || need <= 0 ? 0 : COST.early * Math.max(0, 1 - stay / need), base = s.v + (off ? COST.back : 0);
       if (off && g.c === c) put(p, 0, base, stay);
-      for (let j = 1; j <= 3; j++) if (segAt(ax, p + j)?.c === c) put(p + j, 0, base + early + (j - 1) * COST.skip, 0);
+      nexts(ax, p).forEach((q, j) => { if (segAt(ax, q).c === c) put(q, 0, base + early + j * COST.skip, 0); });
       if (g.c !== c) put(p, 1, s.v + COST.away, stay);
     }
     if (!nx.size) return this.n;

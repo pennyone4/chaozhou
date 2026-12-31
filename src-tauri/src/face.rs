@@ -59,6 +59,16 @@ fn pass(name: &str) -> f32 {
     }
 }
 
+/// 细比时这个人最多看几张头像，粗筛最像的在前。时装多了以后全比会超出识别时限；
+/// 漂泊者有男有女，多看一张
+fn faces_each(name: &str) -> usize {
+    if person(name) == "rover" {
+        2
+    } else {
+        1
+    }
+}
+
 impl Slot {
     pub fn sure(&self) -> bool {
         self.score >= pass(self.name) && self.score - self.second_score >= LEAD
@@ -243,11 +253,12 @@ impl Reading {
     }
 }
 
+/// 头像名对应哪个人：时装头像叫“角色@skin”，漂泊者不分男女
 pub fn person(name: &str) -> &str {
     if name.starts_with("rover") {
         "rover"
     } else {
-        name
+        name.split('@').next().unwrap_or(name)
     }
 }
 
@@ -652,6 +663,7 @@ const ICON_WIDTHS: usize = 6;
 
 /// 这个人的圆标可能是哪几种属性：查得到就只比那一种，漂泊者和不认识的六种都比
 fn elements_of(name: &str) -> std::ops::Range<usize> {
+    let name = person(name);
     match ELEMENTS.iter().position(|who| who.contains(&name)) {
         Some(e) => e..e + 1,
         None => 0..ELEMENTS.len(),
@@ -855,17 +867,19 @@ impl Matcher {
             }
         }
         best.sort_by(|a, b| b.0.total_cmp(&a.0));
-        // 细比：前 4 个不同的人
-        let mut people: Vec<&str> = Vec::new();
+        // 细比：前 4 个不同的人，每人最多 faces_each 张头像
+        let mut people: Vec<(&str, usize)> = Vec::new();
         let mut seen: HashMap<(i32, i32, i32), Option<Patch>> = HashMap::new();
         let mut scores: Vec<(f32, &'static str, i32, i32, i32)> = Vec::new();
         for &(v, i, size, dx, dy) in &best {
             let face = &lib[i];
-            if v == f32::MIN || (people.len() == 4 && !people.contains(&person(face.name))) {
+            if v == f32::MIN {
                 continue;
             }
-            if !people.contains(&person(face.name)) {
-                people.push(person(face.name));
+            match people.iter().position(|p| p.0 == person(face.name)) {
+                Some(k) if people[k].1 < faces_each(face.name) => people[k].1 += 1,
+                None if people.len() < 4 => people.push((person(face.name), 1)),
+                _ => continue,
             }
             let mut top = (f32::MIN, face.name, dx, dy, size);
             'climb: for r in [2, 1] {
@@ -1588,20 +1602,22 @@ mod tests {
     fn library_covers_every_portrait() {
         let have: Vec<&str> = library().iter().map(|f| f.name).collect();
         let mut files = 0;
-        for f in fs::read_dir(root("src/assets/av")).unwrap() {
-            let name = f.unwrap().path();
-            let name = name.file_stem().unwrap().to_string_lossy().into_owned();
-            if name == "rover" {
-                assert!(have.contains(&"rover_f") && have.contains(&"rover_m"));
-            } else {
-                assert!(
-                    have.contains(&name.as_str()),
-                    "缺 {name}，重跑 tools/portraits.py"
-                );
+        for dir in ["src/assets/av", "tools/portraits"] {
+            for f in fs::read_dir(root(dir)).unwrap() {
+                let name = f.unwrap().path();
+                let name = name.file_stem().unwrap().to_string_lossy().into_owned();
+                // 合照拆出女漂泊者和留着感应空位的旧半脸，真正的男漂泊者在 tools/portraits/
+                let want = if name == "rover" { "rover_f" } else { &name };
+                assert!(have.contains(&want), "缺 {want}，重跑 tools/portraits.py");
+                files += 1;
             }
-            files += 1;
         }
         assert_eq!(have.len(), files + 1);
+        assert!(have.contains(&"rover_m") && have.contains(&"rover_old"));
+        // 时装头像必须挂在已有的人名下，拼错了会凭空多出一个人
+        for skin in have.iter().filter(|n| n.contains('@')) {
+            assert!(have.contains(&skin.split('@').next().unwrap()), "{skin}");
+        }
     }
 
     /// 加载一张实机 200x440 PNG 为 PQ 灰度图和 sRGB（plain）图
@@ -1737,7 +1753,8 @@ mod tests {
             total += got.len();
         }
         let known = library().iter().filter(|f| person(f.name) != "rover");
-        assert_eq!(known.clone().count(), total);
+        let faces = known.clone().filter(|f| !f.name.contains('@'));
+        assert_eq!(faces.count(), total);
         for f in known {
             assert_eq!(elements_of(f.name).len(), 1, "{}", f.name);
         }
@@ -1777,6 +1794,30 @@ mod tests {
         assert_eq!(total, 2);
     }
 
+    /// B-054、B-055：菲比、男漂泊者的头像用错过图，时装有单独的头像。
+    /// 没有实机图，样本由 _collab/reference/party-synth.py 用游戏资源里的头像拼成；三个号位轮流在场，队伍和在场的人都要认对
+    #[test]
+    fn knows_feibi_male_rover_and_every_outfit() {
+        let (mut wrong, mut total) = (Vec::new(), 0);
+        for f in fs::read_dir(root("_collab/reference/party-synth")).unwrap() {
+            let path = f.unwrap().path();
+            let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+            let parts: Vec<&str> = stem.split('_').collect();
+            let want: Vec<&str> = parts[0].split('-').collect();
+            let on: u8 = parts[1].parse().unwrap();
+            let (pq, srgb) = load_live_pair(&path);
+            let mut m = Matcher::default();
+            let r = m.read(&srgb);
+            let who = m.field(&srgb, &pq).1;
+            if r.team.map(|t| t.to_vec()) != Some(want) || who != Some(on) {
+                let faces = r.slots.map(|s| (s.name, s.score, s.second_score));
+                wrong.push(format!("{stem}: 在场 {who:?} {faces:?}"));
+            }
+            total += 1;
+        }
+        assert_eq!(total, 15);
+        assert!(wrong.is_empty(), "{} / {total} {wrong:#?}", wrong.len());
+    }
     /// B-048：游戏里六种属性的圆标大小各不相同，按一种大小做模板时湮灭会认不出，
     /// 卡夏千只有千咲在场时认得准，永远等不到“换人了”。
     /// 把各种属性的圆标按 17 到 24.5 像素画到实机图的圆标位上，三个号位轮流在场都要认对

@@ -13,11 +13,40 @@ const CH = {}, ALIAS = [];
 for (const [el, eln] of ELS) ROSTER[el].split("|").forEach(s => {
   const p = s.split(" "), n = p[0], extra = /[^a-z]/.test(p[p.length-1]) ? p.pop().split(",") : [], py = p.slice(2);
   const rover = n.startsWith("漂泊者"), id = rover ? "rover_" + py[0] : py.join("");
-  CH[id] = {id, n, s:p[1], el, eln, img:rover ? "rover" : id, py:py.join(""), ini:py.map(x => x[0]).join("")};
+  CH[id] = {id, n, s:p[1], el, eln, img:rover ? "rover" : id, py:py.join(""), ini:py.map(x => x[0]).join(""), al:[...extra]};
   [n, p[1], ...extra].forEach(a => ALIAS.push([a, id]));
 });
 const FULL_ALIAS = {"洛瑟拉":"luosela"}, ROVER_DEF = "rover_yan" in CH ? "rover_yan" : "rover_guang";
-for (const [a, id] of Object.entries(FULL_ALIAS)) ALIAS.push([a, id]);
+/* 漂泊者四属性的无歧义写法（如风主、气动漂泊者、漂泊者（气动）、风属性漂泊者）一律直接认出，不卡确认也不错认成默认属性 */
+const ROVER_FORMS = {
+  rover_lei: ["导电", "雷"],
+  rover_feng: ["气动", "风", "气"],
+  rover_guang: ["衍射", "光"],
+  rover_an: ["湮灭", "暗"]
+};
+for (const [id, tags] of Object.entries(ROVER_FORMS)){
+  if (!CH[id]) continue;
+  const full = tags[0], sh = tags[1];
+  const variants = [
+    ...tags.map(t => t + "主"),
+    sh + "漂", full + "漂泊者", sh + "漂泊者",
+    full + "属性漂泊者", sh + "属性漂泊者",
+    "漂泊者" + full, "漂泊者" + sh,
+    "漂泊者-" + full, "漂泊者-" + sh,
+    "漂泊者·" + sh,
+    `漂泊者（${full}）`, `漂泊者(${full})`,
+    `漂泊者（${sh}）`, `漂泊者(${sh})`,
+    `漂泊者（${full}属性）`, `漂泊者(${full}属性)`,
+    `漂泊者（${sh}属性）`, `漂泊者(${sh}属性)`
+  ];
+  for (const a of variants){
+    FULL_ALIAS[a] = id;
+    if (!CH[id].al.includes(a)) CH[id].al.push(a);
+  }
+}
+for (const [a, id] of Object.entries(FULL_ALIAS)){
+  if (!ALIAS.some(x => x[0] === a && x[1] === id)) ALIAS.push([a, id]);
+}
 ALIAS.push(["漂泊者", ROVER_DEF], ["漂", ROVER_DEF]);
 ALIAS.sort((a, b) => b[0].length - a[0].length);
 const FULL = new Map(), SHORT = new Map(), OTHER_ALIAS = new Map(), ROVER_IDS = Object.keys(CH).filter(id => CH[id].img === "rover");
@@ -100,10 +129,12 @@ function cleanOcrText(raw){
   }
   mark(spFixes, "空格合并");
   // 识字会把行首的【名字】读成〖名字〕（名字〗等，把名字里的间隔点读成别的符号，还会丢掉名字后面的冒号
-  sub(/(秧秧|泊者|陆)[ \t]*[．•・。.，,·][ \t]*(?=玄翎|导电|衍射|湮灭|气动|赫斯)/g, (m, a) => a + "·");
+  const ROVER_EL_NORM = {"导电":"导电","雷":"导电","气动":"气动","风":"气动","气":"气动","衍射":"衍射","光":"衍射","湮灭":"湮灭","暗":"湮灭"};
+  sub(/漂泊者[ \t]*[（(][ \t]*(导电|導電|衍射|湮灭|湮滅|气动|氣動|雷|光|暗|风|風|气|氣)(?:[属屬]性)?[ \t]*[）)]/g, (_, e) => "漂泊者·" + ROVER_EL_NORM[simp(e)], "角色名规整");
+  sub(/(秧秧|泊者|陆)[ \t]*[．•・。.，,·\-－—][ \t]*(?=玄翎|导电|導電|衍射|湮灭|湮滅|气动|氣動|赫斯)/g, (m, a) => a + "·");
   let hdFixes = 0;
   text = text.split("\n").map(l => l
-    .replace(/^\s*([【〖〔\[（(])[ \t]*([\u4e00-\u9fff][^】〗〕\]）)：:]{0,7}?)[ \t]*([】〗〕\]）)])[ \t]*[：:．·。.,，]?[ \t]*/, (m, lb, name, rb) => {
+    .replace(/^\s*([【〖〔\[（(])[ \t]*([\u4e00-\u9fff][^】〗〕\]）)：:]{0,9}?)[ \t]*([】〗〕\]）)])[ \t]*[：:．·。.,，]?[ \t]*/, (m, lb, name, rb) => {
       const n = name.trim(), out = `【${n}】：`;
       if (/[（(]/.test(lb) && /[）)]/.test(rb) && !findChar(n) && !(nameAsk(n) || []).length) return m;      /* 普通括号备注不动 */
       if (m.replace(/\s/g, "") !== out) hdFixes++; return out; })
@@ -159,7 +190,7 @@ function pickOcrText(texts){
 }
 
 /* ---------- 解析 ---------- */
-const TRAD = Object.fromEntries([..."愛爱彌弥寧宁閃闪變变啟启動动機机達达婭娅離离維维裡里贊赞諾诺協协滿满軸轴環环聲声擊击長长強强處处決决諧谐開开奧奥達达這这極极轉转爾尔"].reduce((a, c, i, s) => (i % 2 ? a : [...a, [c, s[i+1]]]), []));
+const TRAD = Object.fromEntries([..."愛爱彌弥寧宁閃闪變变啟启動动機机達达婭娅離离維维裡里贊赞諾诺協协滿满軸轴環环聲声擊击長长強强處处決决諧谐開开奧奥達达這这極极轉转爾尔風风氣气導导電电滅灭屬属"].reduce((a, c, i, s) => (i % 2 ? a : [...a, [c, s[i+1]]]), []));
 const simp = s => s.replace(/./g, c => TRAD[c] || c);
 const TOKEN = /大招?[Qq]|[Qq]大招?|声骸[Qq]|[Qq]声骸|共鸣技能[Ee]|共鸣解放[Rr]|(强化?|高亮|长按?)(?=[AaEeZzRrQq])([AaEeZzRrQq]\d?)|变奏(?:入场|进场|登场)?|变(?=[AaEeZzRrQqFf闪跳落])|延奏|谐度破坏技?|谐破|处决|重击|普攻|共鸣解放|共鸣技能|大招|声骸|闪避反击|闪避|闪反|下落攻击|下落[Aa]|下落|空落|空中?[Ee]|二段跳|(?:跳跃|跳)(?:[*×xX](\d+))?|[Rr]终结|二段[Rr]|([1-9])[Aa]|([Aa])([1-9]+)|闪|[Aa]+|[ZzEeRrQqFf]\d?|落/g;
 const NORM = {"大招Q":"R","大Q":"R","Q大招":"R","Q大":"R","声骸Q":"Q","Q声骸":"Q","共鸣技能E":"E","共鸣解放R":"R","重击":"Z","普攻":"A","共鸣解放":"R","共鸣技能":"E","大招":"R","声骸":"Q","闪避":"闪","闪反":"闪","闪避反击":"闪","下落攻击":"下落","下落A":"下落","空落":"下落","落":"下落","处决":"F","谐破":"F","谐度破坏":"F","谐度破坏技":"F","二段跳":"跳×2","空E":"空E","空中E":"空E","R终结":"R2","二段R":"R2"};
@@ -288,7 +319,7 @@ function matchCutLead(str){
 function matchDirectLead(str){
   const un = str.match(/^[？]\s*(?=[AaEeZzRrQqFf])/);                 /* 识字没读出是谁（见 cleanOcrText） */
   if (un) return {c:null, who:"？", rest:str.slice(un[0].length), skip:1, cut:true};
-  const br = str.match(/^[【\[]\s*([^】\]]{1,8})\s*[】\]]\s*[：:]?\s*/);
+  const br = str.match(/^[【\[]\s*([^】\]]{1,10})\s*[】\]]\s*[：:]?\s*/);
   if (br){
     const nm = br[1].trim(), c = findChar(nm), rest = str.slice(br[0].length);
     if (c && rest && ACT_START.test(rest)) return {c, who:nm, rest, skip:br[0].length, cut:true};
@@ -301,7 +332,7 @@ function matchDirectLead(str){
 }
 /* “可”既是安可的简称，也常作“可以”：只针对“可”做保守消歧，其他单字简称不动 */
 const EXPLICIT_ANKE = /安可|[【\[]\s*可\s*[】\]]|可\s*[：:]|(?:变奏?|切)\s*可/;
-const KE_HEADER = /^(?:[【\[]\s*[^】\]]{1,8}\s*[】\]]|[^：:\sA-Za-z0-9]{1,8}\s*[：:])/;
+const KE_HEADER = /^(?:[【\[]\s*[^】\]]{1,10}\s*[】\]]|[^：:\sA-Za-z0-9]{1,10}\s*[：:])/;
 const KE_ACT_SRC = "(?:变奏|延奏|谐度破坏技?|谐破|处决|重击|普攻|共鸣解放|共鸣技能|大招|声骸|闪避反击|闪避|闪反|下落攻击|下落[Aa]|下落|空落|空中?[Ee]|二段跳|(?:跳跃|跳)(?:[*×xX]\\d+)?|[Rr]终结|二段[Rr]|(?:强化?|高亮|长按?)[AaEeZzRrQq]\\d?|闪|[1-9][Aa]|[Aa][1-9]+|[Aa]+|[ZzEeRrQqFf]\\d?|落)";
 const KE_MAYBE_JIU = new RegExp(`^可\\s*(${KE_ACT_SRC})\\s*就`);
 const KE_MAYBE_ACT = new RegExp(`^可\\s*(${KE_ACT_SRC})(?=$|[\\s\\-–—+/,，、·。；;（(])`);
@@ -458,7 +489,7 @@ function parseText(txt){
           const m0 = charAt(seg);
           if (m0 && /^(?:起手|开局|首发|站场)?$/.test(seg.slice(m0.len).trim())) return;
         }
-        const br = seg.match(/^[【\[]\s*([^】\]]{1,8})\s*[】\]]\s*[：:]?\s*/), colon = !br && seg.match(/^([^：:\sA-Za-z0-9]{1,8})\s*[：:]\s*/), sp = !br && !colon && seg.match(/^([^：:\sA-Za-z0-9]{1,6})\s+(?=\S)/);
+        const br = seg.match(/^[【\[]\s*([^】\]]{1,10})\s*[】\]]\s*[：:]?\s*/), colon = !br && seg.match(/^([^：:\sA-Za-z0-9]{1,8})\s*[：:]\s*/), sp = !br && !colon && seg.match(/^([^：:\sA-Za-z0-9]{1,6})\s+(?=\S)/);
         const lead = br || colon || sp, nm = lead ? lead[1].trim() : "";
         const un = matchDirectLead(seg);
         if (un && un.who === "？"){ who = "？"; rest = un.rest; }

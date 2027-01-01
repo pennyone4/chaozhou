@@ -62,7 +62,7 @@ function open(a, r = 0){ dismissRemoval?.(); cur = a; row = r; caret = 99; draw(
 function axRow(a, sub, multi){ return `<button class="ax${a === cur ? " on" : ""}${sub ? " sub" : ""}" data-id="${a.id}" title="${esc(a.name)}"><span class="t3">${sub ? "" : a.team.map(avatar).join("")}</span><span><b>${esc(a.name)}</b><small>${a.team.map(c => CH[c]?.s || "").join(" ")}${!sub && multi && a.def ? `<em class="def">默认</em>` : ""}</small></span>${num(a.sec ? a.sec + "s" : "")}</button>`; }
 function drawLib(){
   save();
-  const k = $("#q").value.trim().toLowerCase(), hit = a => !k || a.name.toLowerCase().includes(k) || a.team.some(c => { const h = CH[c]; return h && (h.n.includes(k) || h.s === k || h.py.startsWith(k) || h.ini.startsWith(k)); }) || [...k].every(x => a.team.some(c => CH[c]?.s === x));
+  const k = $("#q").value.trim().toLowerCase(), hit = a => !k || a.name.toLowerCase().includes(k) || a.team.some(c => { const h = CH[c]; return h && (h.n.includes(k) || h.s === k || h.py.startsWith(k) || h.ini.startsWith(k) || (h.al && h.al.some(x => x.toLowerCase().startsWith(k)))); }) || [...k].every(x => a.team.some(c => CH[c]?.s === x));
   const sqCount = new Map(); AXES.forEach(a => { const s = squad(a.team); sqCount.set(s, (sqCount.get(s) || 0) + 1); });
   const g = []; AXES.filter(hit).forEach(a => { const t = teamKey(a.team); let x = g.find(y => y.t === t); if (!x) g.push(x = {t, l:[]}); a.def ? x.l.unshift(a) : x.l.push(a); });
   $("#lib").innerHTML = g.map(x => x.l.map((a, i) => axRow(a, i > 0, (sqCount.get(squad(a.team)) || 0) > 1)).join("")).join("") || `<div class="none">无匹配结果，可换关键词或导入新轴</div>`;
@@ -252,7 +252,7 @@ function picker(a, team, done){
     const c = T[i], remove = T.length > 1 ? '<span class="cl" title="设为空位"><svg class="i"><use href="#s-x"/></svg></span>' : "";
     return `<button class="slot${c ? "" : " nil"}${i === slot ? " on" : ""}" data-s="${i}"><span class="tag">${i+1}</span>${c ? avatar(c) + zh(CH[c].n.replace("漂泊者·", "漂")) + remove : '<span class="av"></span>' + zh("空位")}</button>`;
   }).join(""); const k = $("#pq").value.trim().toLowerCase(); let first = true;
-    p.querySelectorAll(".one").forEach(b => { const h = CH[b.dataset.c], ok = !k || h.n.includes(k) || h.s === k || h.py.startsWith(k) || h.ini.startsWith(k) || k === "漂" && h.img === "rover"; b.classList.toggle("dim", !ok); b.classList.toggle("hit", !!k && ok && first); if (k && ok) first = false; b.classList.toggle("in", !!T && T.includes(h.id)); }); };
+    p.querySelectorAll(".one").forEach(b => { const h = CH[b.dataset.c], ok = !k || h.n.includes(k) || h.s === k || h.py.startsWith(k) || h.ini.startsWith(k) || (h.al && h.al.some(x => x.toLowerCase().startsWith(k))) || k === "漂" && h.img === "rover"; b.classList.toggle("dim", !ok); b.classList.toggle("hit", !!k && ok && first); if (k && ok) first = false; b.classList.toggle("in", !!T && T.includes(h.id)); }); };
   const take = c => { if (!T){ closePop(); return done(c); } slot = Math.min(slot, T.length); const j = T.indexOf(c); if (j >= 0 && slot === T.length) return; if (j >= 0) T[j] = T[slot]; T[slot] = c; slot = (slot + 1) % 3; $("#pq").value = ""; done([...T]); paint(); $("#pq").focus(); };
   p.onclick = e => { const s = e.target.closest("[data-s]"), c = e.target.closest("[data-c]"); if (s){ slot = +s.dataset.s; if (e.target.closest(".cl") && T.length > 1){ T.splice(slot, 1); slot = T.length; done([...T]); } paint(); } if (c) take(c.dataset.c); };
   const i = $("#pq"); i.oninput = paint; i.onkeydown = e => { e.stopPropagation(); if (e.key === "Enter"){ const h = p.querySelector(".hit"); if (h) take(h.dataset.c); else closePop(); } if (e.key === "Escape") closePop(); }; paint(); i.focus();
@@ -297,7 +297,7 @@ function bindFt(){ $("#imp").onclick = openImp; $("#blank").onclick = () => { ma
 let activeView = "vEdit", plgLoaded = false;
 let plgScan = {games:[], active_dir:null, active_source:null, report:null, error:""}, plgBusy = false, plgErr = "", plgNote = "";
 let confirmOp = "", confirmTimer = 0, cleanRsCfg = false, cleanAppCfg = false;
-let updInfo = {app_version:boot.appVersion || "1.0.5", rev:boot.rev || "", route:"gitee", auto_check:true, last_checked_at:null};
+let updInfo = {app_version:boot.appVersion || "1.0.6", rev:boot.rev || "", route:"gitee", auto_check:true, last_checked_at:null};
 let updCfg = {route:"gitee", auto_check:true, last_checked_at:null};
 let updCheck = null, updChecking = false, updCheckGen = 0, updErr = "", appStaged = null, updBootTimer = 0;
 let dlTarget = "", dlRoute = "", dlDone = 0, dlTotal = 0, dlPct = 0, dlCancelled = false;
@@ -506,7 +506,7 @@ function drawPlg(){
       <div class="srow"><span class="sk">ReShade</span><span class="sv">${plgReshadeText(r?.reshade)}${rsSub}</span><span class="sa"><button class="lk" id="plgRescanRow"${anyBusy ? " disabled" : ""}>重新检测</button></span></div>
     </div>`;
 
-  const appVer = cleanVer(updInfo.app_version || boot.appVersion || "1.0.5");
+  const appVer = cleanVer(updInfo.app_version || boot.appVersion || "1.0.6");
   const revTitle = shortRev(updInfo.rev || boot.rev);
   let verStCls = "ver-st", verStTxt = "", railBody = "";
 

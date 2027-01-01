@@ -9,9 +9,11 @@ pub const STRIP_W: usize = 200;
 pub const STRIP_H: usize = 440;
 
 const PASS: f32 = 0.45; // 分数够高
-const ROVER_PASS: f32 = 0.60; // 漂泊者只看半张脸，乱画面能凑到 0.50，门槛单提
+const ROVER_PASS: f32 = 0.60; // 半张脸的漂泊者合照裁片在乱画面能凑到 0.50，门槛单提
 const LEAD: f32 = 0.20; // 而且比第二个不同的人高出一截
 const CLIMB: f32 = 0.25; // 细比第一轮仍不到这个分的不再挪
+const RESCUE_LO: f32 = 0.38; // 粗筛落进错误尺寸时，细比得分卡在区间内则补试其余尺寸
+const RESCUE_HI: f32 = 0.75;
 const SPACING: f32 = 131.5;
 /// 单人、双人时，空位分数必须低于此值
 pub const FEW_VOID: f32 = 0.45;
@@ -51,8 +53,10 @@ pub struct Slot {
     at: (i32, i32, i32),
 }
 
+/// 只有合照裁出的半张脸（rover_f、rover_old）需要 0.60 高门槛；
+/// 独立整脸头像（rover_m、rover_m@skin、rover_f@skin）与普通角色面积一致，沿用 0.45
 fn pass(name: &str) -> f32 {
-    if person(name) == "rover" {
+    if matches!(name, "rover_f" | "rover_old") {
         ROVER_PASS
     } else {
         PASS
@@ -392,12 +396,15 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
     lane.iter().sum()
 }
 
+/// 粗筛单条候选：(得分, 模板下标, 尺寸, dx, dy)
+type CoarseHit = (f32, usize, i32, i32, i32);
+
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn score_coarse_avx2(
     lib: &[Face],
     p: &Patch,
-    best: &mut [(f32, usize, i32, i32, i32)],
+    best: &mut [CoarseHit],
     size: i32,
     dx: i32,
     dy: i32,
@@ -839,12 +846,14 @@ impl Matcher {
     ) -> (Slot, (i32, i32)) {
         let corner = |size: i32, dx: i32, dy: i32| (x + dx + 37 - size / 2, y + dy + 37 - size / 2);
         let lib = library();
-        // 粗筛：每个人只留最像的那个位置
-        let mut best: Vec<(f32, usize, i32, i32, i32)> =
-            (0..lib.len()).map(|i| (f32::MIN, i, 0, 0, 0)).collect();
+        // 粗筛：按尺寸各自保留每个头像最像的位置，避免真头像落在尺寸缝隙中时被错尺寸的局部峰带偏
+        let mut per_size: Vec<Vec<CoarseHit>> = (0..sizes.len())
+            .map(|_| (0..lib.len()).map(|i| (f32::MIN, i, 0, 0, 0)).collect())
+            .collect();
         #[cfg(target_arch = "x86_64")]
         let use_avx2 = has_avx2();
-        for &size in sizes {
+        for (si, &size) in sizes.iter().enumerate() {
+            let bucket = &mut per_size[si];
             for dy in (-reach..=reach).step_by(4) {
                 for dx in (-reach..=reach).step_by(4) {
                     let (left, top) = corner(size, dx, dy);
@@ -854,10 +863,10 @@ impl Matcher {
                     #[cfg(target_arch = "x86_64")]
                     if use_avx2 {
                         // SAFETY: 已通过 CPUID 确认支持 AVX2，内部仅做纯切片浮点乘加
-                        unsafe { score_coarse_avx2(lib, &p, &mut best, size, dx, dy) };
+                        unsafe { score_coarse_avx2(lib, &p, bucket, size, dx, dy) };
                         continue;
                     }
-                    for (b, face) in best.iter_mut().zip(lib) {
+                    for (b, face) in bucket.iter_mut().zip(lib) {
                         let v = face.coarse.score(&p);
                         if v > b.0 {
                             *b = (v, b.1, size, dx, dy);
@@ -866,22 +875,27 @@ impl Matcher {
                 }
             }
         }
+        let mut best: Vec<CoarseHit> = (0..lib.len())
+            .map(|i| {
+                per_size
+                    .iter()
+                    .map(|b| b[i])
+                    .max_by(|a, b| a.0.total_cmp(&b.0))
+                    .unwrap_or((f32::MIN, i, 0, 0, 0))
+            })
+            .collect();
         best.sort_by(|a, b| b.0.total_cmp(&a.0));
         // 细比：前 4 个不同的人，每人最多 faces_each 张头像
         let mut people: Vec<(&str, usize)> = Vec::new();
         let mut seen: HashMap<(i32, i32, i32), Option<Patch>> = HashMap::new();
         let mut scores: Vec<(f32, &'static str, i32, i32, i32)> = Vec::new();
-        for &(v, i, size, dx, dy) in &best {
-            let face = &lib[i];
-            if v == f32::MIN {
-                continue;
-            }
-            match people.iter().position(|p| p.0 == person(face.name)) {
-                Some(k) if people[k].1 < faces_each(face.name) => people[k].1 += 1,
-                None if people.len() < 4 => people.push((person(face.name), 1)),
-                _ => continue,
-            }
-            let mut top = (f32::MIN, face.name, dx, dy, size);
+        let climb = |fine: &mut Cut,
+                     seen: &mut HashMap<(i32, i32, i32), Option<Patch>>,
+                     face: &Face,
+                     start_size: i32,
+                     start_dx: i32,
+                     start_dy: i32| {
+            let mut top = (f32::MIN, face.name, start_dx, start_dy, start_size);
             'climb: for r in [2, 1] {
                 for _ in 0..5 {
                     let (prev, _, cx, cy, cs) = top;
@@ -891,7 +905,7 @@ impl Matcher {
                                 let (left, up) = corner(s, ex, ey);
                                 let p = seen
                                     .entry((s, ex, ey))
-                                    .or_insert_with(|| self.fine.patch(img, left, up, s));
+                                    .or_insert_with(|| fine.patch(img, left, up, s));
                                 if let Some(p) = p {
                                     let v = face.fine.score(p);
                                     if v > top.0 + 1e-6 {
@@ -906,6 +920,32 @@ impl Matcher {
                     }
                     if top.0 <= prev + 1e-6 || (top.2, top.3, top.4) == (cx, cy, cs) {
                         break;
+                    }
+                }
+            }
+            top
+        };
+        for &(v, i, size, dx, dy) in &best {
+            let face = &lib[i];
+            if v == f32::MIN {
+                continue;
+            }
+            match people.iter().position(|p| p.0 == person(face.name)) {
+                Some(k) if people[k].1 < faces_each(face.name) => people[k].1 += 1,
+                None if people.len() < 4 => people.push((person(face.name), 1)),
+                _ => continue,
+            }
+            let mut top = climb(&mut self.fine, &mut seen, face, size, dx, dy);
+            // 细比分数卡在半高区间时，补试其他粗筛尺寸，防局部峰把真头像拦在 0.5x（空画面 <0.38 不触发，不增空帧耗时）
+            if top.0 >= RESCUE_LO && top.0 < RESCUE_HI {
+                for bucket in &per_size {
+                    let (bv, _, bs, bdx, bdy) = bucket[i];
+                    if bv == f32::MIN || bs == size {
+                        continue;
+                    }
+                    let cand = climb(&mut self.fine, &mut seen, face, bs, bdx, bdy);
+                    if cand.0 > top.0 {
+                        top = cand;
                     }
                 }
             }
@@ -1817,6 +1857,97 @@ mod tests {
         }
         assert_eq!(total, 15);
         assert!(wrong.is_empty(), "{} / {total} {wrong:#?}", wrong.len());
+    }
+
+    /// B-057：男漂泊者（原皮与星火永明）放在实机偏移位置 (dx=+6, dy=-2, sz=80) 时，
+    /// 旧代码粗筛落在 sz=70、细比爬山卡在 0.55-0.58，被一刀切的 0.60 门槛全部判失；
+    /// 修后整脸模板用 0.45 门槛且半高区间补试其余尺寸，直接爬回 0.85+ 并全过
+    #[test]
+    fn knows_male_rover_at_real_game_offset_and_size() {
+        // 核对门槛区分：仅半脸合照裁片用 0.60，整脸头像沿用 0.45
+        assert_eq!(pass("rover_f"), ROVER_PASS);
+        assert_eq!(pass("rover_old"), ROVER_PASS);
+        assert_eq!(pass("rover_m"), PASS);
+        assert_eq!(pass("rover_m@skin"), PASS);
+        assert_eq!(pass("rover_f@skin"), PASS);
+
+        let bytes: &[u8] = include_bytes!("portraits.bin");
+        let count = u16::from_le_bytes([bytes[0], bytes[1]]) as usize;
+        let mut at = 2;
+        let mut raw_faces: HashMap<&str, (&[u8], &[u8])> = HashMap::new();
+        for _ in 0..count {
+            let len = bytes[at] as usize;
+            let name = std::str::from_utf8(&bytes[at + 1..at + 1 + len]).unwrap();
+            at += 1 + len + 8192;
+            raw_faces.insert(name, (&bytes[at - 8192..at - 4096], &bytes[at - 4096..at]));
+        }
+        let paste = |img: &mut Gray, who: &str, bx: i32, by: i32, sz: i32, dx: i32, dy: i32| {
+            let &(gray, flags) = raw_faces.get(who).expect("缺漂泊者模板");
+            let t = Taps::new(64.0, sz as usize);
+            let scale = |v: Vec<f32>| {
+                let small = Gray {
+                    w: 64,
+                    h: 64,
+                    px: v,
+                };
+                resample(&small, 0, 0, &t, &t)
+            };
+            let face = scale(gray.iter().map(|&v| f32::from(v)).collect());
+            let solid = scale(flags.iter().map(|&v| f32::from(v & 1)).collect());
+            let x0 = bx + 37 + dx - sz / 2;
+            let y0 = by + 37 + dy - sz / 2;
+            for y in 0..sz {
+                for x in 0..sz {
+                    let (i, j) = ((y * sz + x) as usize, (y0 + y) * STRIP_W as i32 + x0 + x);
+                    let o = &mut img.px[j as usize];
+                    *o += (face[i] - *o) * solid[i];
+                }
+            }
+        };
+        let bgs = [
+            ("_collab/reference/party-live/none_0_093.png", 1usize),
+            ("_collab/reference/party-live-pad/none_0_064349.png", 0usize),
+            (
+                "_collab/reference/party-bright/katixiya-xiakong-rover_1_154_pad.png",
+                0usize,
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for who in ["rover_m", "rover_m@skin", "rover_f@skin"] {
+            for (bg_rel, layout) in bgs {
+                let (_, base_img) = load_live_pair(&root(bg_rel));
+                for &(sz, dx, dy) in &[(80i32, 6i32, -2i32), (84, 6, 1), (78, 6, -3)] {
+                    let mut img = Gray {
+                        w: base_img.w,
+                        h: base_img.h,
+                        px: base_img.px.clone(),
+                    };
+                    let (bx, by) = BASE[layout];
+                    paste(&mut img, who, bx, by, sz, dx, dy);
+                    let mut m = Matcher::default();
+                    let (slot, _) = m.slot(&img, BASE[layout], &SIZES, NEAR);
+                    if !slot.sure() || person(slot.name) != "rover" || slot.score < 0.80 {
+                        wrong.push(format!(
+                            "{who} @ {bg_rel} sz={sz} ({dx},{dy}): got {} {:.3} vs {} {:.3}",
+                            slot.name, slot.score, slot.second, slot.second_score
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} 处失败: {wrong:#?}", wrong.len());
+
+        // 整队闭环：在实机卡夏队 3 号位贴上偏移男漂泊者，Matcher::read() 与二次 still() 复核均须认出整队
+        let (_, mut team_img) = load_live_pair(&root(
+            "_collab/reference/party-aero/katixiya-xiakong-rover_1_010_pad.png",
+        ));
+        let (bx, by) = (BASE[0].0, BASE[0].1 + (SPACING * 2.0) as i32);
+        paste(&mut team_img, "rover_m@skin", bx, by, 80, 6, -2);
+        let mut m = Matcher::default();
+        let r1 = m.read(&team_img);
+        assert_eq!(r1.team, Some(["katixiya", "xiakong", "rover"]));
+        let r2 = m.read(&team_img);
+        assert_eq!(r2.team, Some(["katixiya", "xiakong", "rover"]));
     }
     /// B-048：游戏里六种属性的圆标大小各不相同，按一种大小做模板时湮灭会认不出，
     /// 卡夏千只有千咲在场时认得准，永远等不到“换人了”。

@@ -41,7 +41,9 @@ const newParsed = parseText("露希尔E>安娜A>露希爾R>安可Q>露西E");
 for (const [name, got, want] of [
   ["露希尔不被认成露西", findChar("露希尔"), "luxier"],
   ["安娜不被认成安可", findChar("安娜"), "anna"],
-  ["连写与繁体分得清露希尔/安娜/露西/安可", newParsed.loop.map(g => g.c).join(), "luxier,anna,luxier,anke,luxi"]
+  ["连写与繁体分得清露希尔/安娜/露西/安可", newParsed.loop.map(g => g.c).join(), "luxier,anna,luxier,anke,luxi"],
+  ["风主常见写法直接认出且不错认光主", ["风主", "气动漂泊者", "气动主", "漂泊者（气动）", "风属性漂泊者"].map(findChar).join(), "rover_feng,rover_feng,rover_feng,rover_feng,rover_feng"],
+  ["工作台别名表含风主与气动主", `${globalThis.CH.rover_feng.al.includes("风主")}:${globalThis.CH.rover_feng.al.includes("气动主")}`, "true:true"],
 ]) if (got !== want) fail(`${name}：得到 ${got}，应为 ${want}`);
 const withAlt = [...AXES, {...AXES[4], id:"b_xin_leisui_alt", def:false}];
 for (const [name, got, want] of [["认到队伍给第一条", pickId(seen, "b_aimisi_anna"), "b_xin_leisui"], ["正在用这队的轴就不换", axisFor(withAlt, seen, "b_xin_leisui_alt")?.id ?? null, "b_xin_leisui_alt"], ["没有这队的轴", pickId(["jinran", "xin", "rover"], "b_aimisi_anna"), null],
